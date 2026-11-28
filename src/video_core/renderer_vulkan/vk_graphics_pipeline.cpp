@@ -462,7 +462,6 @@ void GraphicsPipeline::GetVertexInputs(
                 .divisor = divisor,
             });
         }
-        // Vertex fetches ignore the address bits below the format size, up to a dword.
         const u32 alignment = std::clamp(AmdGpu::NumBitsPerBlock(buffer.GetDataFmt()) / 8, 1u, 4u);
         if (buffer.GetStride() % alignment == 0) {
             buffer.base_address = Common::AlignDown(buffer.base_address, alignment);
