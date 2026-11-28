@@ -438,7 +438,7 @@ void GraphicsPipeline::GetVertexInputs(
     for (u32 semantic = 0; semantic < fetch_shader.attributes.size(); ++semantic) {
         const auto& attrib = fetch_shader.attributes[semantic];
         const auto step_rate = attrib.GetStepRate();
-        const auto buffer = attrib.GetSharp(vs_info);
+        auto buffer = attrib.GetSharp(vs_info);
         attributes.push_back(Attribute{
             .location = semantic,
             .binding = semantic,
@@ -462,11 +462,12 @@ void GraphicsPipeline::GetVertexInputs(
                 .divisor = divisor,
             });
         }
-        auto& guest_buffer = guest_buffers.emplace_back(buffer);
-        const u32 alignment = buffer.GetFormatAlignment();
+        // Vertex fetches ignore the address bits below the format size, up to a dword.
+        const u32 alignment = std::clamp(AmdGpu::NumBitsPerBlock(buffer.GetDataFmt()) / 8, 1u, 4u);
         if (buffer.GetStride() % alignment == 0) {
-            guest_buffer.base_address = Common::AlignDown(guest_buffer.base_address, alignment);
+            buffer.base_address = Common::AlignDown(buffer.base_address, alignment);
         }
+        guest_buffers.emplace_back(buffer);
     }
 }
 
