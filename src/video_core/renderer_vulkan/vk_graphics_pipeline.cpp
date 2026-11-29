@@ -466,6 +466,11 @@ void GraphicsPipeline::GetVertexInputs(
         if (buffer.GetStride() % alignment == 0) {
             buffer.base_address = Common::AlignDown(buffer.base_address, alignment);
         }
+        ASSERT_MSG(
+            buffer.GetStride() % alignment == 0 || buffer.num_records <= 1,
+            "PROBE vertex stride: vs {:#x} attribute {} address {:#x} stride {} format {} {}",
+            vs_info.pgm_hash, semantic, u64(buffer.base_address), buffer.GetStride(),
+            buffer.GetDataFmt(), buffer.GetNumberFmt());
         guest_buffers.emplace_back(buffer);
     }
 }

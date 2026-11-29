@@ -571,6 +571,10 @@ IR::U32 CalculateBufferAddress(IR::IREmitter& ir, const IR::Inst& inst, const In
     const u32 shift = BufferAddressShift(inst, data_format);
     const u32 mask = (1 << shift) - 1;
     const IR::U32 soffset = IR::GetBufferSOffsetArg(&inst);
+    const u32 immediate_offset = inst_offset + (soffset.IsImmediate() ? soffset.U32() : 0);
+    ASSERT_MSG((immediate_offset & mask) == 0,
+               "PROBE buffer offset: shader {:#x} {} offset {} element size {}", info.pgm_hash,
+               inst.GetOpcode(), immediate_offset, 1u << shift);
 
     // If address calculation is of the form "index * const_stride + offset" with offset constant
     // and both const_stride and offset are divisible with the element size, apply shift directly.
