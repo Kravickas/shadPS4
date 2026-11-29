@@ -122,9 +122,9 @@ public:
     s32 MapDirectMemory(VAddr* out_addr, u64 size, DmemMemoryType mtype, MemoryProt prot,
                         MemoryMapFlags flags, PAddr phys_addr, u32 alignment_shift);
 
-    s32 PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mtype);
+    s32 PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mtype, s32 flags);
 
-    s32 PoolUnmap(VAddr virtual_addr, u64 size);
+    s32 PoolUnmap(VAddr virtual_addr, u64 size, s32 flags);
 
     s32 QueryProtection(VAddr addr, VAddr* start, VAddr* end, u32* prot,
                         VmEntryFlags* eflags = nullptr);

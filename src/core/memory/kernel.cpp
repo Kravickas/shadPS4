@@ -155,8 +155,18 @@ s32 MemoryManager::MapDirectMemory(VAddr* out_addr, u64 size, DmemMemoryType mty
                                 alignment_shift);
 }
 
-s32 MemoryManager::PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mtype) {
+s32 MemoryManager::PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mtype, s32 flags) {
     if (!Common::Is64KBAligned(virtual_addr) || !Common::Is64KBAligned(size)) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+
+    if (flags != 0 || True(prot & ~(MemoryProt::CpuReadWrite | MemoryProt::GpuReadWrite))) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+    if (mtype == 10 && True(prot & (MemoryProt::CpuWrite | MemoryProt::GpuWrite))) {
+        return ORBIS_KERNEL_ERROR_EACCES;
+    }
+    if (mtype != 0 && mtype != 3 && mtype != 10) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
 
@@ -179,8 +189,8 @@ s32 MemoryManager::PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mt
     return ORBIS_OK;
 }
 
-s32 MemoryManager::PoolUnmap(VAddr virtual_addr, u64 size) {
-    if (!Common::Is64KBAligned(virtual_addr) || !Common::Is64KBAligned(size)) {
+s32 MemoryManager::PoolUnmap(VAddr virtual_addr, u64 size, s32 flags) {
+    if (!Common::Is64KBAligned(virtual_addr) || !Common::Is64KBAligned(size) || flags != 0) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
 

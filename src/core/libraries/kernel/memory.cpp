@@ -43,8 +43,9 @@ constexpr auto VIRTUAL_MAP_FLAGS =
     MemoryMapFlags::Fixed | MemoryMapFlags::NoOverwrite | MemoryMapFlags::NoCoalesce;
 constexpr auto DIRECT_MAP_FLAGS =
     VIRTUAL_MAP_FLAGS | MemoryMapFlags::Stack | MemoryMapFlags::Sanitizer;
-constexpr auto DIRECT_MAP2_FLAGS =
-    VIRTUAL_MAP_FLAGS | MemoryMapFlags::Sanitizer | MemoryMapFlags::AlignmentMask;
+constexpr auto DIRECT_MAP2_FLAGS = VIRTUAL_MAP_FLAGS | MemoryMapFlags::Sanitizer;
+constexpr auto BATCH_MAP_FLAGS =
+    VIRTUAL_MAP_FLAGS | MemoryMapFlags::Stack | MemoryMapFlags::AlignmentMask;
 constexpr auto POOL_RESERVE_FLAGS = MemoryMapFlags::Fixed | MemoryMapFlags::NoOverwrite;
 constexpr auto DIRECT_MAP2_PROT = MemoryProt::CpuReadWrite | MemoryProt::GpuReadWrite;
 
@@ -526,6 +527,9 @@ s32 PS4_SYSV_ABI sceKernelBatchMap(OrbisKernelBatchMapEntry* entries, s32 numEnt
 
 s32 PS4_SYSV_ABI sceKernelBatchMap2(OrbisKernelBatchMapEntry* entries, s32 numEntries,
                                     s32* numEntriesOut, s32 flags) {
+    if (!HasOnlyFlags(flags, BATCH_MAP_FLAGS)) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
     s32 result = ORBIS_OK;
     s32 processed = 0;
     for (s32 i = 0; i < numEntries; i++, processed++) {
@@ -637,7 +641,7 @@ s32 PS4_SYSV_ABI sceKernelMemoryPoolReserve(VAddr addr_in, u64 size, u64 alignme
 
     auto map_flags = static_cast<MemoryMapFlags>(flags) | MemoryMapFlags::Shared;
     if (alignment != 0) {
-        if (!std::has_single_bit(alignment)) {
+        if (!std::has_single_bit(alignment) || std::countr_zero(alignment) >= 31) {
             return ORBIS_KERNEL_ERROR_EINVAL;
         }
         map_flags |= Core::MapAlignment(std::bit_width(alignment) - 1);
@@ -657,12 +661,12 @@ s32 PS4_SYSV_ABI sceKernelMemoryPoolCommit(VAddr addr, u64 len, s32 type, s32 pr
     LOG_INFO(Kernel_Vmm, "addr = {:#x}, len = {:#x}, type = {:#x}, prot = {:#x}, flags = {:#x}",
              addr, len, type, prot, flags);
     const auto mem_prot = static_cast<MemoryProt>(prot);
-    return g_memory->PoolMap(addr, len, mem_prot, type);
+    return g_memory->PoolMap(addr, len, mem_prot, type, flags);
 }
 
 s32 PS4_SYSV_ABI sceKernelMemoryPoolDecommit(VAddr addr, u64 len, s32 flags) {
     LOG_INFO(Kernel_Vmm, "addr = {:#x}, len = {:#x}, flags = {:#x}", addr, len, flags);
-    return g_memory->PoolUnmap(addr, len);
+    return g_memory->PoolUnmap(addr, len, flags);
 }
 
 s32 PS4_SYSV_ABI sceKernelMemoryPoolBatch(const OrbisKernelMemoryPoolBatchEntry* entries, s32 count,
@@ -672,6 +676,9 @@ s32 PS4_SYSV_ABI sceKernelMemoryPoolBatch(const OrbisKernelMemoryPoolBatchEntry*
             *num_processed = 0;
         }
         return ORBIS_KERNEL_ERROR_EFAULT;
+    }
+    if (flags != 0) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
     }
     s32 result = ORBIS_OK;
     s32 processed = 0;

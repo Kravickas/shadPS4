@@ -46,6 +46,9 @@ s32 DmemDevice::ioctl(u32 cmd, void* args) {
     }
     case MemoryQuery: {
         auto* data = reinterpret_cast<MemoryQueryArgs*>(args);
+        if (data->flags & ~1) {
+            return ORBIS_KERNEL_ERROR_EINVAL;
+        }
         ::Libraries::Kernel::OrbisQueryInfo info{};
         const s32 ret =
             dmem.Query(data->addr, data->flags & 1, &info.start, &info.end, &info.memoryType);
