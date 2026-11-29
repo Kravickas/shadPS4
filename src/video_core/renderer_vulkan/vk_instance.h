@@ -405,6 +405,11 @@ public:
         return properties.limits.maxViewportDimensions[1];
     }
 
+    /// Returns the range the viewport edges must be within.
+    std::array<float, 2> GetViewportBoundsRange() const {
+        return {properties.limits.viewportBoundsRange[0], properties.limits.viewportBoundsRange[1]};
+    }
+
     /// Returns the maximum render area width.
     u32 GetMaxFramebufferWidth() const {
         return properties.limits.maxFramebufferWidth;

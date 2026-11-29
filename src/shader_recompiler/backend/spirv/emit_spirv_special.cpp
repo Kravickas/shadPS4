@@ -70,13 +70,34 @@ void ConvertPositionToClipSpace(EmitContext& ctx) {
     ctx.OpStore(ctx.output_position, vector);
 }
 
+void ScalePositionToGuardBand(EmitContext& ctx) {
+    const Id type{ctx.F32[1]};
+    const Id push_pointer_type{ctx.TypePointer(spv::StorageClass::PushConstant, type)};
+    const Id xscale{
+        ctx.OpLoad(type, ctx.OpAccessChain(push_pointer_type, ctx.push_data_block,
+                                           ctx.ConstU32(PushData::GuardBandXScaleIndex)))};
+    const Id yscale{
+        ctx.OpLoad(type, ctx.OpAccessChain(push_pointer_type, ctx.push_data_block,
+                                           ctx.ConstU32(PushData::GuardBandYScaleIndex)))};
+    const Id position{ctx.OpLoad(ctx.F32[4], ctx.output_position)};
+    const Id x{ctx.OpFMul(type, ctx.OpCompositeExtract(type, position, 0u), xscale)};
+    const Id y{ctx.OpFMul(type, ctx.OpCompositeExtract(type, position, 1u), yscale)};
+    const Id vector{ctx.OpCompositeInsert(ctx.F32[4], y,
+                                          ctx.OpCompositeInsert(ctx.F32[4], x, position, 0u), 1u)};
+    ctx.OpStore(ctx.output_position, vector);
+}
+
 void EmitEpilogue(EmitContext& ctx) {
     if (ctx.hw_stage == HwStage::Vertex &&
         ctx.runtime_info.hw.vs.emulate_depth_negative_one_to_one) {
         ConvertDepthMode(ctx);
     }
-    if (ctx.hw_stage == HwStage::Vertex && ctx.runtime_info.hw.vs.clip_disable) {
-        ConvertPositionToClipSpace(ctx);
+    if (ctx.hw_stage == HwStage::Vertex) {
+        if (ctx.runtime_info.hw.vs.clip_disable) {
+            ConvertPositionToClipSpace(ctx);
+        } else {
+            ScalePositionToGuardBand(ctx);
+        }
     }
 }
 
@@ -96,6 +117,7 @@ void EmitDiscardCond(EmitContext& ctx, Id condition) {
 }
 
 void EmitEmitVertex(EmitContext& ctx) {
+    ScalePositionToGuardBand(ctx);
     ctx.OpEmitVertex();
 }
 

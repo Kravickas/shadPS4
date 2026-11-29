@@ -151,18 +151,34 @@ struct Scissor {
         return std::max(s16(0), value);
     }
 
+    Scissor Intersect(const Scissor& other) const {
+        Scissor scissor{};
+        scissor.top_left_x = std::max(top_left_x, other.top_left_x);
+        scissor.top_left_y = std::max(top_left_y, other.top_left_y);
+        scissor.bottom_right_x = std::min(bottom_right_x, other.bottom_right_x);
+        scissor.bottom_right_y = std::min(bottom_right_y, other.bottom_right_y);
+        return scissor;
+    }
+
     u32 GetWidth() const {
-        return static_cast<u32>(Clamp(bottom_right_x) - Clamp(top_left_x));
+        return static_cast<u32>(std::max(Clamp(bottom_right_x) - Clamp(top_left_x), 0));
     }
 
     u32 GetHeight() const {
-        return static_cast<u32>(Clamp(bottom_right_y) - Clamp(top_left_y));
+        return static_cast<u32>(std::max(Clamp(bottom_right_y) - Clamp(top_left_y), 0));
     }
 };
 
 struct WindowOffset {
     s32 window_x_offset : 16;
     s32 window_y_offset : 16;
+};
+
+struct GuardBand {
+    float vert_clip_adj;
+    float vert_disc_adj;
+    float horz_clip_adj;
+    float horz_disc_adj;
 };
 
 struct ViewportScissor {
@@ -182,6 +198,17 @@ struct ViewportScissor {
 
     u32 GetHeight() const {
         return bottom_right_y - top_left_y;
+    }
+
+    Scissor GetOffsetScissor(const WindowOffset& offset) const {
+        const s16 x_offset = window_offset_disable ? 0 : s16(offset.window_x_offset);
+        const s16 y_offset = window_offset_disable ? 0 : s16(offset.window_y_offset);
+        Scissor scissor{};
+        scissor.top_left_x = s16(top_left_x + x_offset);
+        scissor.top_left_y = s16(top_left_y + y_offset);
+        scissor.bottom_right_x = s16(bottom_right_x + x_offset);
+        scissor.bottom_right_y = s16(bottom_right_y + y_offset);
+        return scissor;
     }
 };
 

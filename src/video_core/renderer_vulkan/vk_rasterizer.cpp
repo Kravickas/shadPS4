@@ -24,7 +24,42 @@
 
 namespace Vulkan {
 
-static Shader::PushData MakeUserData(const AmdGpu::Regs& regs) {
+/// Guard band clip adjust per axis, limited to the viewport size and bounds the device supports.
+static std::array<float, 2> GetGuardBand(const AmdGpu::Regs& regs, const Instance& instance) {
+    std::array<float, 2> guard_band = {regs.guard_band.horz_clip_adj,
+                                       regs.guard_band.vert_clip_adj};
+    if (regs.IsClipDisabled() || !(guard_band[0] > 0.f) || !(guard_band[1] > 0.f)) {
+        return {1.f, 1.f};
+    }
+    const std::array<float, 2> max_size = {float(instance.GetMaxViewportWidth()),
+                                           float(instance.GetMaxViewportHeight())};
+    const auto [bounds_min, bounds_max] = instance.GetViewportBoundsRange();
+    const auto& vp_ctl = regs.viewport_control;
+    const bool window_offset = regs.polygon_control.enable_window_offset;
+    for (const auto& vp : regs.viewports) {
+        if (vp.xscale == 0) {
+            continue;
+        }
+        const std::array<float, 2> scale = {std::abs(vp_ctl.xscale_enable ? vp.xscale : 1.f),
+                                            std::abs(vp_ctl.yscale_enable ? vp.yscale : 1.f)};
+        const std::array<float, 2> center = {
+            (vp_ctl.xoffset_enable ? vp.xoffset : 0.f) +
+                (window_offset ? float(regs.window_offset.window_x_offset) : 0.f),
+            (vp_ctl.yoffset_enable ? vp.yoffset : 0.f) +
+                (window_offset ? float(regs.window_offset.window_y_offset) : 0.f)};
+        for (u32 axis = 0; axis < 2; axis++) {
+            if (guard_band[axis] > 1.f && scale[axis] > 0.f) {
+                guard_band[axis] =
+                    std::max(1.f, std::min({guard_band[axis], max_size[axis] / (2.f * scale[axis]),
+                                            (center[axis] - bounds_min) / scale[axis],
+                                            (bounds_max - center[axis]) / scale[axis]}));
+            }
+        }
+    }
+    return guard_band;
+}
+
+static Shader::PushData MakeUserData(const AmdGpu::Regs& regs, const Instance& instance) {
     // TODO(roamic): Add support for multiple viewports and geometry shaders when ViewportIndex
     // is encountered and implemented in the recompiler.
     Shader::PushData push_data{};
@@ -32,6 +67,9 @@ static Shader::PushData MakeUserData(const AmdGpu::Regs& regs) {
     push_data.xscale = regs.viewport_control.xscale_enable ? regs.viewports[0].xscale : 1.f;
     push_data.yoffset = regs.viewport_control.yoffset_enable ? regs.viewports[0].yoffset : 0.f;
     push_data.yscale = regs.viewport_control.yscale_enable ? regs.viewports[0].yscale : 1.f;
+    const auto guard_band = GetGuardBand(regs, instance);
+    push_data.guard_band_xscale = 1.f / guard_band[0];
+    push_data.guard_band_yscale = 1.f / guard_band[1];
     return push_data;
 }
 
@@ -445,7 +483,7 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
 
     // Bind resource buffers and textures.
     Shader::Backend::Bindings binding{};
-    push_data = MakeUserData(liverpool->regs);
+    push_data = MakeUserData(liverpool->regs, instance);
     for (const auto* stage : pipeline->GetStages()) {
         if (!stage) {
             continue;
@@ -1431,15 +1469,10 @@ void Rasterizer::UpdateViewportScissorState() const {
     const auto& regs = liverpool->regs;
 
     const AmdGpu::Scissor scsr = regs.GetCombinedScissor();
+    const auto guard_band = GetGuardBand(regs, instance);
 
     boost::container::static_vector<vk::Viewport, AmdGpu::NUM_VIEWPORTS> viewports;
     boost::container::static_vector<vk::Rect2D, AmdGpu::NUM_VIEWPORTS> scissors;
-
-    if (regs.polygon_control.enable_window_offset &&
-        (regs.window_offset.window_x_offset != 0 || regs.window_offset.window_y_offset != 0)) {
-        LOG_ERROR(Render_Vulkan,
-                  "PA_SU_SC_MODE_CNTL.VTX_WINDOW_OFFSET_ENABLE support is not yet implemented.");
-    }
 
     const auto& vp_ctl = regs.viewport_control;
     for (u32 i = 0; i < AmdGpu::NUM_VIEWPORTS; i++) {
@@ -1486,24 +1519,23 @@ void Rasterizer::UpdateViewportScissorState() const {
             const auto yoffset = vp_ctl.yoffset_enable ? vp.yoffset : 0.f;
             const auto yscale = vp_ctl.yscale_enable ? vp.yscale : 1.f;
 
-            viewport.x = xoffset - xscale;
-            viewport.y = yoffset - yscale;
-            viewport.width = xscale * 2.0f;
-            viewport.height = yscale * 2.0f;
+            viewport.x = xoffset - xscale * guard_band[0];
+            viewport.y = yoffset - yscale * guard_band[1];
+            viewport.width = xscale * guard_band[0] * 2.0f;
+            viewport.height = yscale * guard_band[1] * 2.0f;
+        }
+
+        if (regs.polygon_control.enable_window_offset) {
+            viewport.x += float(regs.window_offset.window_x_offset);
+            viewport.y += float(regs.window_offset.window_y_offset);
         }
 
         viewports.push_back(viewport);
 
         auto vp_scsr = scsr;
         if (regs.mode_control.vport_scissor_enable) {
-            vp_scsr.top_left_x =
-                std::max(vp_scsr.top_left_x, s16(regs.viewport_scissors[i].top_left_x));
-            vp_scsr.top_left_y =
-                std::max(vp_scsr.top_left_y, s16(regs.viewport_scissors[i].top_left_y));
-            vp_scsr.bottom_right_x =
-                std::min(vp_scsr.bottom_right_x, s16(regs.viewport_scissors[i].bottom_right_x));
-            vp_scsr.bottom_right_y =
-                std::min(vp_scsr.bottom_right_y, s16(regs.viewport_scissors[i].bottom_right_y));
+            vp_scsr =
+                vp_scsr.Intersect(regs.viewport_scissors[i].GetOffsetScissor(regs.window_offset));
         }
         scissors.push_back({
             .offset = {vp_scsr.top_left_x, vp_scsr.top_left_y},
