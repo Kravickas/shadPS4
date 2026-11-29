@@ -268,6 +268,10 @@ public:
         return m_tree.LookupEntryReadOnly(addr);
     }
 
+    bool IsUsable(VAddr addr) const {
+        return boost::icl::contains(m_usable_regions, addr);
+    }
+
     bool IsEmpty() const {
         return m_tree.IsEmpty();
     }

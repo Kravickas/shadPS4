@@ -46,8 +46,17 @@ s32 DmemDevice::ioctl(u32 cmd, void* args) {
     }
     case MemoryQuery: {
         auto* data = reinterpret_cast<MemoryQueryArgs*>(args);
-        auto* info = reinterpret_cast<::Libraries::Kernel::OrbisQueryInfo*>(data->query_info);
-        return dmem.Query(data->addr, data->flags & 1, &info->start, &info->end, &info->memoryType);
+        ::Libraries::Kernel::OrbisQueryInfo info{};
+        const s32 ret =
+            dmem.Query(data->addr, data->flags & 1, &info.start, &info.end, &info.memoryType);
+        const u64 size = std::min<u64>(data->info_size, sizeof(info));
+        if (ret != ORBIS_OK || size == 0) {
+            return ret;
+        }
+        if (data->query_info == nullptr) {
+            return ORBIS_KERNEL_ERROR_EFAULT;
+        }
+        return memory->CopyOut(&info, std::bit_cast<VAddr>(data->query_info), size);
     }
     default:
         LOG_WARNING(Kernel_Fs, "Unhandled ioctl {:#x}", cmd);
