@@ -152,6 +152,43 @@ bool MemoryManager::TryWriteBacking(void* address, const void* data, u64 size) {
     return written;
 }
 
+KernelError MemoryManager::CopyOut(const void* src, VAddr dest, u64 size) {
+    u64 writable = 0;
+    {
+        std::shared_lock lk{vm_map.lock};
+        while (writable < size) {
+            const VAddr addr = dest + writable;
+            // Addresses outside the guest regions are host memory, such as a host thread's stack.
+            VAddr end = Common::AlignDown(addr, GUEST_PAGE_SIZE) + GUEST_PAGE_SIZE;
+            if (vm_map.IsUsable(addr)) {
+                auto [entry, found] = vm_map.LookupEntryReadOnly(addr);
+                if (!found) {
+                    break;
+                }
+                auto prot = entry->protection;
+                end = entry->end;
+                if (entry->IsBlockpool()) {
+                    ::Libraries::Kernel::OrbisVirtualQueryInfo info;
+                    blockpool.Query(addr, entry->start, entry->Size(),
+                                    entry->object->blockpool.blocks.data(), &info);
+                    prot = static_cast<MemoryProt>(info.protection);
+                    end = info.end;
+                }
+                if (False(prot & MemoryProt::CpuWrite)) {
+                    break;
+                }
+            }
+            writable += std::min<u64>(size - writable, end - addr);
+        }
+    }
+
+    // The kernel copies 8 byte words, then single bytes, and stops at the first it cannot write.
+    const u64 words = size & ~7ULL;
+    const u64 copied = writable < words ? writable & ~7ULL : writable;
+    std::memcpy(std::bit_cast<void*>(dest), src, copied);
+    return copied < size ? KernelError::Fault : KernelError::Ok;
+}
+
 KernelError MemoryManager::MapDirectMemory(VAddr* out_addr, u64 size, DmemMemoryType mtype,
                                            MemoryProt prot, MemoryMapFlags flags, PAddr phys_addr,
                                            u32 alignment_shift) {
@@ -159,8 +196,19 @@ KernelError MemoryManager::MapDirectMemory(VAddr* out_addr, u64 size, DmemMemory
                                 alignment_shift);
 }
 
-KernelError MemoryManager::PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mtype) {
+KernelError MemoryManager::PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mtype,
+                                   s32 flags) {
     if (!Common::Is64KBAligned(virtual_addr) || !Common::Is64KBAligned(size)) {
+        return KernelError::Inval;
+    }
+
+    if (flags != 0 || True(prot & ~(MemoryProt::CpuReadWrite | MemoryProt::GpuReadWrite))) {
+        return KernelError::Inval;
+    }
+    if (mtype == 10 && True(prot & (MemoryProt::CpuWrite | MemoryProt::GpuWrite))) {
+        return KernelError::Acces;
+    }
+    if (mtype != 0 && mtype != 3 && mtype != 10) {
         return KernelError::Inval;
     }
 
@@ -183,8 +231,8 @@ KernelError MemoryManager::PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot
     return KernelError::Ok;
 }
 
-KernelError MemoryManager::PoolUnmap(VAddr virtual_addr, u64 size) {
-    if (!Common::Is64KBAligned(virtual_addr) || !Common::Is64KBAligned(size)) {
+KernelError MemoryManager::PoolUnmap(VAddr virtual_addr, u64 size, s32 flags) {
+    if (!Common::Is64KBAligned(virtual_addr) || !Common::Is64KBAligned(size) || flags != 0) {
         return KernelError::Inval;
     }
 

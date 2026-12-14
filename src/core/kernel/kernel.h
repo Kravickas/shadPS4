@@ -124,6 +124,8 @@ public:
 
     bool TryWriteBacking(void* address, const void* data, u64 size);
 
+    KernelError CopyOut(const void* src, VAddr dest, u64 size);
+
     void CopySparseMemory(VAddr source, u8* dest, u64 size);
 
     KernelError SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1,
@@ -137,9 +139,9 @@ public:
     KernelError MapDirectMemory(VAddr* out_addr, u64 size, DmemMemoryType mtype, MemoryProt prot,
                                 MemoryMapFlags flags, PAddr phys_addr, u32 alignment_shift);
 
-    KernelError PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mtype);
+    KernelError PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mtype, s32 flags);
 
-    KernelError PoolUnmap(VAddr virtual_addr, u64 size);
+    KernelError PoolUnmap(VAddr virtual_addr, u64 size, s32 flags);
 
     KernelError QueryProtection(VAddr addr, VAddr* start, VAddr* end, u32* prot,
                                 VmEntryFlags* eflags = nullptr);
