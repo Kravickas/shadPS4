@@ -67,7 +67,8 @@ KernelError DmemManager::Allocate(PAddr search_start, PAddr search_end, u64 size
 }
 
 KernelError DmemManager::Free(PAddr start, u64 size, bool is_checked) {
-    if (start < 0 || size < 0 || !Common::Is16KBAligned(start) || !Common::Is16KBAligned(size)) {
+    if (s64(start) < 0 || s64(size) < 0 || !Common::Is16KBAligned(start) ||
+        !Common::Is16KBAligned(size)) {
         return KernelError::Inval;
     }
     if (start >= DMEM_MAX_ADDRESS) {

@@ -450,7 +450,9 @@ KernelError MemoryManager::UnmapMemory(VAddr addr, u64 size) {
     std::scoped_lock lk{vm_map.lock};
     size = Common::AlignUpPow2((addr & (PAGE_SIZE - 1)) + size, PAGE_SIZE);
     addr = Common::AlignDownPow2(addr, PAGE_SIZE);
-    return vm_map.Delete(addr, addr + size);
+    const KernelError ret = vm_map.Delete(addr, addr + size);
+    // Delete reports a partial unmap of a pool reservation as Intr; it is EINVAL on hardware.
+    return ret == KernelError::Intr ? KernelError::Inval : ret;
 }
 
 KernelError MemoryManager::QueryProtection(VAddr addr, VAddr* out_start, VAddr* out_end,

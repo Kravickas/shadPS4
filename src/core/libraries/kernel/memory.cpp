@@ -20,6 +20,7 @@
 #include "core/file_sys/fs.h"
 #include "core/kernel/dynlib.h"
 #include "core/kernel/kernel.h"
+#include "core/libraries/host_call.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/memory.h"
 #include "core/libraries/kernel/orbis_error.h"
@@ -360,46 +361,31 @@ s32 PS4_SYSV_ABI sceKernelMapNamedSystemFlexibleMemory(VAddr* addr, u64 len, s32
         LOG_WARNING(Kernel_Vmm, "Map fixed with addr = 0");
     }
 
-    if (name == nullptr) {
-        LOG_ERROR(Kernel_Vmm, "name is invalid!");
-        return ORBIS_KERNEL_ERROR_EFAULT;
-    }
-
-    if (std::strlen(name) >= ORBIS_KERNEL_MAXIMUM_NAME_LENGTH) {
-        LOG_ERROR(Kernel_Vmm, "name exceeds 32 bytes!");
-        return ORBIS_KERNEL_ERROR_ENAMETOOLONG;
-    }
-
     if (*addr == 0) {
-        *addr = 0x880000000ULL;
+        const VAddr caller = Core::g_guest_caller_address;
+        *addr =
+            caller >= 0x800000000ULL && caller < 0x840000000ULL ? 0x880000000ULL : 0x200000000ULL;
     }
 
     const auto mem_prot = static_cast<MemoryProt>(prot);
     map_flags |= MemoryMapFlags::Anon | MemoryMapFlags::System;
-    const s32 ret = ToOrbisError(g_memory->MapMemory(addr, len, mem_prot, map_flags, -1, 0, name));
+    const s32 ret =
+        ToOrbisError(g_memory->MapMemory(addr, len, mem_prot, map_flags, -1, 0, "anon"));
     LOG_INFO(Kernel_Vmm, "out_addr = {:#x}, ret = {:#x}", *addr, ret);
-    return ret;
+    if (ret != ORBIS_OK) {
+        return ret;
+    }
+    return sceKernelSetVirtualRangeName(reinterpret_cast<void*>(*addr), len, name);
 }
 
-s32 PS4_SYSV_ABI sceKernelMapNamedFlexibleMemory(VAddr* addr, u64 len, s32 prot, s32 flags,
-                                                 const char* name) {
-    LOG_INFO(Kernel_Vmm, "in_addr = {:#x}, len = {:#x}, prot = {:#x}, flags = {:#x}, name ='{}'",
-             *addr, len, prot, flags, name ? name : "(null)");
+s32 PS4_SYSV_ABI sceKernelMapFlexibleMemory(VAddr* addr, u64 len, s32 prot, s32 flags) {
+    LOG_INFO(Kernel_Vmm, "in_addr = {:#x}, len = {:#x}, prot = {:#x}, flags = {:#x}", *addr, len,
+             prot, flags);
 
     if (len == 0 || !Common::Is16KBAligned(len) || !HasOnlyFlags(flags, VIRTUAL_MAP_FLAGS) ||
         !HasOnlyProt(prot, MemoryProt::All)) {
         LOG_ERROR(Kernel_Vmm, "len is 0 or not 16kb multiple");
         return ORBIS_KERNEL_ERROR_EINVAL;
-    }
-
-    if (name == nullptr) {
-        LOG_ERROR(Kernel_Vmm, "name is invalid!");
-        return ORBIS_KERNEL_ERROR_EFAULT;
-    }
-
-    if (std::strlen(name) >= ORBIS_KERNEL_MAXIMUM_NAME_LENGTH) {
-        LOG_ERROR(Kernel_Vmm, "name exceeds 32 bytes!");
-        return ORBIS_KERNEL_ERROR_ENAMETOOLONG;
     }
 
     auto flexible_flags = static_cast<MemoryMapFlags>(flags);
@@ -413,13 +399,19 @@ s32 PS4_SYSV_ABI sceKernelMapNamedFlexibleMemory(VAddr* addr, u64 len, s32 prot,
 
     const auto mem_prot = static_cast<MemoryProt>(prot);
     const auto map_flags = flexible_flags | MemoryMapFlags::Anon;
-    const s32 ret = ToOrbisError(g_memory->MapMemory(addr, len, mem_prot, map_flags, -1, 0, name));
+    const s32 ret =
+        ToOrbisError(g_memory->MapMemory(addr, len, mem_prot, map_flags, -1, 0, "anon"));
     LOG_INFO(Kernel_Vmm, "out_addr = {:#x}, ret = {:#x}", *addr, ret);
     return ret;
 }
 
-s32 PS4_SYSV_ABI sceKernelMapFlexibleMemory(VAddr* addr, u64 len, s32 prot, s32 flags) {
-    return sceKernelMapNamedFlexibleMemory(addr, len, prot, flags, "anon");
+s32 PS4_SYSV_ABI sceKernelMapNamedFlexibleMemory(VAddr* addr, u64 len, s32 prot, s32 flags,
+                                                 const char* name) {
+    const s32 ret = sceKernelMapFlexibleMemory(addr, len, prot, flags);
+    if (ret != ORBIS_OK) {
+        return ret;
+    }
+    return sceKernelSetVirtualRangeName(reinterpret_cast<void*>(*addr), len, name);
 }
 
 s32 PS4_SYSV_ABI sceKernelQueryMemoryProtection(void* addr, VAddr* start, VAddr* end, u32* prot) {
@@ -870,28 +862,44 @@ s32 PS4_SYSV_ABI sceKernelMunlock(void* addr, u64 len) {
 s32 PS4_SYSV_ABI sceKernelReleaseFlexibleMemory(void* addr, u64 len) {
     const VAddr raw_addr = reinterpret_cast<VAddr>(addr);
 
-    if (!addr || len == 0 || !Common::Is16KBAligned(raw_addr | len)) {
+    if (!Common::Is16KBAligned(raw_addr | len)) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
 
     LOG_DEBUG(Kernel_Vmm, "addr = {}, len = {:#x}", fmt::ptr(addr), len);
 
+    const VAddr end = raw_addr + len;
+    VAddr cursor = raw_addr;
+    while (cursor < end) {
+        OrbisVirtualQueryInfo info{};
+        if (g_memory->VirtualQuery(cursor, 1, &info) != Core::KernelError::Ok ||
+            info.start >= end) {
+            break;
+        }
+        const VAddr start = std::max<VAddr>(cursor, info.start);
+        const u64 size = std::min<VAddr>(end, info.end) - start;
+        cursor = info.end;
+        if (!info.is_flexible) {
+            continue;
+        }
+        auto* range = reinterpret_cast<void*>(start);
 #if defined(_WIN32)
-    if (!VirtualAlloc(addr, len, MEM_RESET, PAGE_READWRITE)) {
-        LOG_ERROR(Kernel_Vmm, "VirtualAlloc failed: {}", Common::GetLastErrorMsg());
-        return ORBIS_KERNEL_ERROR_EINVAL;
-    }
+        if (!VirtualAlloc(range, size, MEM_RESET, PAGE_READWRITE)) {
+            LOG_ERROR(Kernel_Vmm, "VirtualAlloc failed: {}", Common::GetLastErrorMsg());
+            return ORBIS_KERNEL_ERROR_EINVAL;
+        }
 #elif defined(__APPLE__)
-    if (madvise(addr, len, MADV_FREE) != 0) {
-        LOG_ERROR(Kernel_Vmm, "madvise failed: {}", Common::GetLastErrorMsg());
-        return ORBIS_KERNEL_ERROR_EINVAL;
-    }
+        if (madvise(range, size, MADV_FREE) != 0) {
+            LOG_ERROR(Kernel_Vmm, "madvise failed: {}", Common::GetLastErrorMsg());
+            return ORBIS_KERNEL_ERROR_EINVAL;
+        }
 #else
-    if (madvise(addr, len, MADV_DONTNEED) != 0) {
-        LOG_ERROR(Kernel_Vmm, "madvise failed: {}", Common::GetLastErrorMsg());
-        return ORBIS_KERNEL_ERROR_EINVAL;
-    }
+        if (madvise(range, size, MADV_DONTNEED) != 0) {
+            LOG_ERROR(Kernel_Vmm, "madvise failed: {}", Common::GetLastErrorMsg());
+            return ORBIS_KERNEL_ERROR_EINVAL;
+        }
 #endif
+    }
 
     return ORBIS_OK;
 }
