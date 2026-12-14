@@ -52,6 +52,7 @@ KernelError BlockpoolDevice::ioctl(u32 cmd, void* args) {
     if (dmem.Allocate(start, end, data->size, alignment, 3, &dmem_addr) != KernelError::Ok) {
         return KernelError::NoMem;
     }
+    dmem.UpdateMtype(dmem_addr, dmem_addr + data->size, DmemMemoryType::Invalid);
     blockpool.Expand(dmem_addr, data->size);
     data->start = dmem_addr;
     return KernelError::Ok;

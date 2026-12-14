@@ -9,6 +9,7 @@
 #include <optional>
 #include <span>
 #include <type_traits>
+#include <vector>
 
 #include "common/assert.h"
 #include "common/concepts.h"
@@ -270,6 +271,8 @@ private:
     FileType file_type{};
 
     uintptr_t file_mapping = 0;
+    u64 file_mapping_size = 0;
+    std::vector<uintptr_t> retired_file_mappings;
 };
 
 u64 GetDirectorySize(const std::filesystem::path& path);

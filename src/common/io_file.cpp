@@ -225,6 +225,9 @@ IOFile::IOFile(IOFile&& other) noexcept {
     std::swap(file_access_mode, other.file_access_mode);
     std::swap(file_type, other.file_type);
     std::swap(file, other.file);
+    std::swap(file_mapping, other.file_mapping);
+    std::swap(file_mapping_size, other.file_mapping_size);
+    std::swap(retired_file_mappings, other.retired_file_mappings);
 }
 
 IOFile& IOFile::operator=(IOFile&& other) noexcept {
@@ -232,6 +235,9 @@ IOFile& IOFile::operator=(IOFile&& other) noexcept {
     std::swap(file_access_mode, other.file_access_mode);
     std::swap(file_type, other.file_type);
     std::swap(file, other.file);
+    std::swap(file_mapping, other.file_mapping);
+    std::swap(file_mapping_size, other.file_mapping_size);
+    std::swap(retired_file_mappings, other.retired_file_mappings);
     return *this;
 }
 
@@ -287,7 +293,13 @@ void IOFile::Close() {
     if (file_mapping && file_access_mode == FileAccessMode::ReadWrite) {
         CloseHandle(std::bit_cast<HANDLE>(file_mapping));
     }
+    for (const uintptr_t mapping : retired_file_mappings) {
+        CloseHandle(std::bit_cast<HANDLE>(mapping));
+    }
 #endif
+    file_mapping = 0;
+    file_mapping_size = 0;
+    retired_file_mappings.clear();
 }
 
 void IOFile::Unlink() {
@@ -317,10 +329,18 @@ void IOFile::Unlink() {
 }
 
 uintptr_t IOFile::GetFileMapping() {
-    if (file_mapping) {
+#ifdef _WIN64
+    // A view cannot reach past the size the file had when its section was created. The old
+    // section is kept: regions mapped from it are mapped again from it when they are split.
+    const u64 file_size = GetSize();
+    if (file_mapping && file_size <= file_mapping_size) {
         return file_mapping;
     }
-#ifdef _WIN64
+    if (file_mapping && file_access_mode == FileAccessMode::ReadWrite) {
+        retired_file_mappings.push_back(file_mapping);
+    }
+    file_mapping_size = file_size;
+
     const int fd = fileno(file);
 
     HANDLE hfile = reinterpret_cast<HANDLE>(_get_osfhandle(fd));
@@ -346,7 +366,9 @@ uintptr_t IOFile::GetFileMapping() {
     ASSERT_MSG(file_mapping, "{}", Common::GetLastErrorMsg());
     return file_mapping;
 #else
-    file_mapping = fileno(file);
+    if (!file_mapping) {
+        file_mapping = fileno(file);
+    }
     return file_mapping;
 #endif
 }

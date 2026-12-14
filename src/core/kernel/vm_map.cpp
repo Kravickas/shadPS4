@@ -299,7 +299,9 @@ KernelError VmMap::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryP
                 return KernelError::NoMem;
             }
             if (False(flags & MemoryMapFlags::NoOverwrite)) {
-                Delete(addr, addr + size);
+                if (Delete(addr, addr + size) != KernelError::Ok) {
+                    return KernelError::NoMem;
+                }
             } else {
                 const auto [existing, found] = LookupEntry(addr);
                 if (found) {
