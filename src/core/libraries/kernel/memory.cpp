@@ -663,6 +663,9 @@ s32 PS4_SYSV_ABI sceKernelMemoryPoolReserve(VAddr addr_in, u64 size, u64 alignme
 s32 PS4_SYSV_ABI sceKernelMemoryPoolCommit(VAddr addr, u64 len, s32 type, s32 prot, s32 flags) {
     LOG_INFO(Kernel_Vmm, "addr = {:#x}, len = {:#x}, type = {:#x}, prot = {:#x}, flags = {:#x}",
              addr, len, type, prot, flags);
+    if (!HasOnlyProt(prot, MemoryProt::CpuReadWrite | MemoryProt::GpuReadWrite)) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
     const auto mem_prot = static_cast<MemoryProt>(prot);
     return ToOrbisError(g_memory->PoolMap(addr, len, mem_prot, type, flags));
 }

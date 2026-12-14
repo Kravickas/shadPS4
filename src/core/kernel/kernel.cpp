@@ -202,7 +202,7 @@ KernelError MemoryManager::PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot
         return KernelError::Inval;
     }
 
-    if (flags != 0 || True(prot & ~(MemoryProt::CpuReadWrite | MemoryProt::GpuReadWrite))) {
+    if (flags != 0) {
         return KernelError::Inval;
     }
     if (mtype == 10 && True(prot & (MemoryProt::CpuWrite | MemoryProt::GpuWrite))) {
