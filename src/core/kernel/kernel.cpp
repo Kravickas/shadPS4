@@ -152,35 +152,54 @@ bool MemoryManager::TryWriteBacking(void* address, const void* data, u64 size) {
     return written;
 }
 
-KernelError MemoryManager::CopyOut(const void* src, VAddr dest, u64 size) {
-    u64 writable = 0;
-    {
-        std::shared_lock lk{vm_map.lock};
-        while (writable < size) {
-            const VAddr addr = dest + writable;
-            // Addresses outside the guest regions are host memory, such as a host thread's stack.
-            VAddr end = Common::AlignDown(addr, GUEST_PAGE_SIZE) + GUEST_PAGE_SIZE;
-            if (vm_map.IsUsable(addr)) {
-                auto [entry, found] = vm_map.LookupEntryReadOnly(addr);
-                if (!found) {
-                    break;
-                }
-                auto prot = entry->protection;
-                end = entry->end;
-                if (entry->IsBlockpool()) {
-                    ::Libraries::Kernel::OrbisVirtualQueryInfo info;
-                    blockpool.Query(addr, entry->start, entry->Size(),
-                                    entry->object->blockpool.blocks.data(), &info);
-                    prot = static_cast<MemoryProt>(info.protection);
-                    end = info.end;
-                }
-                if (False(prot & MemoryProt::CpuWrite)) {
-                    break;
-                }
+u64 MemoryManager::AccessiblePrefix(VAddr start, u64 size, MemoryProt access, bool allow_host) {
+    std::shared_lock lk{vm_map.lock};
+    u64 accessible = 0;
+    while (accessible < size) {
+        const VAddr addr = start + accessible;
+        // Addresses outside the guest regions are host memory, such as a host thread's stack.
+        VAddr end = Common::AlignDown(addr, GUEST_PAGE_SIZE) + GUEST_PAGE_SIZE;
+        if (!vm_map.IsUsable(addr)) {
+            if (!allow_host) {
+                break;
             }
-            writable += std::min<u64>(size - writable, end - addr);
+        } else {
+            auto [entry, found] = vm_map.LookupEntryReadOnly(addr);
+            if (!found) {
+                break;
+            }
+            auto prot = entry->protection;
+            end = entry->end;
+            if (entry->IsBlockpool()) {
+                ::Libraries::Kernel::OrbisVirtualQueryInfo info;
+                blockpool.Query(addr, entry->start, entry->Size(),
+                                entry->object->blockpool.blocks.data(), &info);
+                prot = static_cast<MemoryProt>(info.protection);
+                end = info.end;
+            }
+            if (False(prot & access)) {
+                break;
+            }
+        }
+        accessible += std::min<u64>(size - accessible, end - addr);
+    }
+    return accessible;
+}
+
+KernelError MemoryManager::CopyInString(VAddr src, char* dest, u64 max_size) {
+    const u64 readable = AccessiblePrefix(src, max_size, MemoryProt::CpuRead, false);
+    const auto* str = std::bit_cast<const char*>(src);
+    for (u64 i = 0; i < readable; i++) {
+        dest[i] = str[i];
+        if (str[i] == '\0') {
+            return KernelError::Ok;
         }
     }
+    return readable < max_size ? KernelError::Fault : KernelError::NameTooLong;
+}
+
+KernelError MemoryManager::CopyOut(const void* src, VAddr dest, u64 size) {
+    const u64 writable = AccessiblePrefix(dest, size, MemoryProt::CpuWrite, true);
 
     // The kernel copies 8 byte words, then single bytes, and stops at the first it cannot write.
     const u64 words = size & ~7ULL;

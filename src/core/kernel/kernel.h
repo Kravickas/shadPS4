@@ -126,6 +126,8 @@ public:
 
     KernelError CopyOut(const void* src, VAddr dest, u64 size);
 
+    KernelError CopyInString(VAddr src, char* dest, u64 max_size);
+
     void CopySparseMemory(VAddr source, u8* dest, u64 size);
 
     KernelError SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1,
@@ -158,6 +160,8 @@ public:
     void InvalidateMemory(VAddr addr, u64 size) const;
 
 private:
+    u64 AccessiblePrefix(VAddr start, u64 size, MemoryProt access, bool allow_host);
+
     AddressSpace impl;
     BudgetState budget;
     Blockpool blockpool;

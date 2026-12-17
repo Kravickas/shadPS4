@@ -455,7 +455,9 @@ s32 PS4_SYSV_ABI sceKernelDirectMemoryQuery(PAddr addr, s32 flags, OrbisQueryInf
 }
 
 s32 PS4_SYSV_ABI sceKernelAvailableFlexibleMemorySize(u64* out_size) {
-    *out_size = g_memory->GetAvailableFlexibleSize();
+    constexpr u64 MiB = 1_MB;
+    const u64 avail = g_memory->GetAvailableFlexibleSize();
+    *out_size = Common::AlignDown(std::max(avail, MiB) - MiB, MiB);
     LOG_INFO(Kernel_Vmm, "called size = {:#x}", *out_size);
     return ORBIS_OK;
 }
@@ -579,17 +581,14 @@ s32 PS4_SYSV_ABI sceKernelBatchMap2(OrbisKernelBatchMapEntry* entries, s32 numEn
 }
 
 s32 PS4_SYSV_ABI sceKernelSetVirtualRangeName(const void* addr, u64 len, const char* name) {
-    if (name == nullptr) {
-        LOG_ERROR(Kernel_Vmm, "name is invalid!");
-        return ORBIS_KERNEL_ERROR_EFAULT;
+    char copied[ORBIS_KERNEL_MAXIMUM_NAME_LENGTH];
+    const auto ret = g_memory->CopyInString(std::bit_cast<VAddr>(name), copied, sizeof(copied));
+    if (ret != Core::KernelError::Ok) {
+        LOG_ERROR(Kernel_Vmm, "name at {} cannot be read or exceeds 32 bytes", fmt::ptr(name));
+        return ToOrbisError(ret);
     }
 
-    if (std::strlen(name) >= ORBIS_KERNEL_MAXIMUM_NAME_LENGTH) {
-        LOG_ERROR(Kernel_Vmm, "name exceeds 32 bytes!");
-        return ORBIS_KERNEL_ERROR_ENAMETOOLONG;
-    }
-
-    g_memory->NameVirtualRange(std::bit_cast<VAddr>(addr), len, name);
+    g_memory->NameVirtualRange(std::bit_cast<VAddr>(addr), len, copied);
     return ORBIS_OK;
 }
 
