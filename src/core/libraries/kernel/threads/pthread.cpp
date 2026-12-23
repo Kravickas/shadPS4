@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <semaphore>
 #include "common/arch.h"
 #include "common/assert.h"
 #include "common/thread.h"
@@ -268,12 +269,18 @@ void UnblockPthreadCancelSignal();
 } // namespace
 #endif
 
+struct ThreadStart {
+    Pthread* thread;
+    std::binary_semaphore ready{0};
+};
+
 #ifdef WIN32
 static DWORD RunThread(void* arg) {
 #else
 static void* RunThread(void* arg) {
 #endif
-    auto* curthread = static_cast<Pthread*>(arg);
+    auto* start = static_cast<ThreadStart*>(arg);
+    auto* curthread = start->thread;
     g_curthread = curthread;
     g_curhostthread = curthread->GetHostContext();
     Common::SetCurrentThreadName(curthread->GetName().c_str());
@@ -287,6 +294,8 @@ static void* RunThread(void* arg) {
 #ifndef _WIN32
     UnblockPthreadCancelSignal();
 #endif
+
+    start->ready.release();
 
     /* Run the current thread's start routine with argument: */
     auto* const stack =
@@ -379,9 +388,15 @@ int PS4_SYSV_ABI posix_pthread_create_name_np(PthreadT* thread, const PthreadAtt
     /* Create thread */
     new_thread->GetHostContext()->native_thr =
         std::make_unique<Core::NativeThread>(Core::NativeThread());
-    int ret = new_thread->GetHostContext()->native_thr->Create(RunThread, new_thread);
+    ThreadStart start{.thread = new_thread};
+    int ret = new_thread->GetHostContext()->native_thr->Create(RunThread, &start);
 
     ASSERT_MSG(ret == 0, "Failed to create thread with error {}", ret);
+
+    /* thr_new returns once the new thread is set up and runnable. */
+    if (ret == 0) {
+        start.ready.acquire();
+    }
 
     if (attr != nullptr && *attr != nullptr && (*attr)->cpuset != nullptr) {
         new_thread->SetAffinity((*attr)->cpuset);
