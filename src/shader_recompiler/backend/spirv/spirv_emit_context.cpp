@@ -245,14 +245,16 @@ Id EmitContext::GetBufferSize(const u32 sharp_idx) {
 }
 
 void EmitContext::DefineBufferProperties() {
-    if (!profile.needs_buffer_offsets) {
-        return;
-    }
     for (u32 i = 0; i < buffers.size(); i++) {
         auto& buffer = buffers[i];
         const auto& desc = info.buffers[i];
         const u32 binding = buffer.binding;
         if (buffer.buffer_type != BufferType::Guest) {
+            continue;
+        }
+        // Offsets below a dword are guest address bits, only byte and short accesses use them.
+        if (!profile.needs_buffer_offsets &&
+            False(desc.used_types & (IR::Type::U8 | IR::Type::U16))) {
             continue;
         }
 
@@ -272,12 +274,12 @@ void EmitContext::DefineBufferProperties() {
             Name(buf_word_offset, fmt::format("buf{}_word_off", binding));
             buffer.Offset(PointerSize::B16) = buf_word_offset;
         }
-        if (True(desc.used_types & IR::Type::U32)) {
+        if (profile.needs_buffer_offsets && True(desc.used_types & IR::Type::U32)) {
             const Id buf_dword_offset{OpShiftRightLogical(U32[1], buf_offset, ConstU32(2U))};
             Name(buf_dword_offset, fmt::format("buf{}_dword_off", binding));
             buffer.Offset(PointerSize::B32) = buf_dword_offset;
         }
-        if (True(desc.used_types & IR::Type::U64)) {
+        if (profile.needs_buffer_offsets && True(desc.used_types & IR::Type::U64)) {
             const Id buf_qword_offset{OpShiftRightLogical(U32[1], buf_offset, ConstU32(3U))};
             Name(buf_qword_offset, fmt::format("buf{}_qword_off", binding));
             buffer.Offset(PointerSize::B64) = buf_qword_offset;

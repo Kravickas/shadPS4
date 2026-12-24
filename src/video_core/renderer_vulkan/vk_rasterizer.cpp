@@ -873,22 +873,22 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
                 if (desc.is_formatted) {
                     flags |= VideoCore::ObtainBufferFlags::IsTexelBuffer;
                 }
-                const auto [buffer, offset] =
-                    buffer_cache.ObtainBuffer(vsharp.base_address, size, flags);
+                // The low bits of the address go to the shader, a stream buffer copy loses them.
+                const VAddr address = Common::AlignDown<VAddr>(vsharp.base_address, sizeof(u32));
+                const u32 misalignment = vsharp.base_address - address;
+                const u64 bind_size = size + misalignment;
+                const auto [buffer, offset] = buffer_cache.ObtainBuffer(address, bind_size, flags);
                 const u64 offset_aligned = Common::AlignDown(offset, alignment);
-                const u64 adjust = offset - offset_aligned;
-                if (adjust % 4 != 0) {
-                    LOG_WARNING(Render_Vulkan, "Buffer binding in shader {:#x} isn't dword aligned",
-                                stage.pgm_hash);
-                }
+                const u64 adjust = offset - offset_aligned + misalignment;
                 push_data.AddOffset(binding.buffer, adjust);
                 buffer_infos.emplace_back(buffer->Handle(), offset_aligned, size + adjust);
-                bound_buffers.emplace_back(buffer, offset, size, src_access);
+                bound_buffers.emplace_back(buffer, offset, bind_size, src_access);
                 if (desc.is_written) {
                     // Raw storage-buffer writes can also make an aliased cached image stale.
-                    texture_cache.InvalidateMemoryFromGPU(vsharp.base_address, size);
+                    texture_cache.InvalidateMemoryFromGPU(address, bind_size);
                 }
-                needs_barrier |= runtime.IsBufferAccessed(buffer, offset, size, desc.is_written);
+                needs_barrier |=
+                    runtime.IsBufferAccessed(buffer, offset, bind_size, desc.is_written);
             }
         }
 
