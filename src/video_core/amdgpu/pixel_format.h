@@ -112,6 +112,8 @@ enum class NumberConversion : u8 {
     SrgbToNorm = 7,
     Unorm8ToUbnorm = 8,
     Unorm16ToUbnorm = 9,
+    Raw32 = 10,
+    Sint10ToSnormNz = 11,
 };
 
 union CompMapping {
@@ -189,6 +191,18 @@ static constexpr CompMapping IdentityMapping = {
     .a = CompSwizzle::Alpha,
 };
 
+constexpr bool Is32BitPerComponent(const DataFormat format) {
+    switch (format) {
+    case DataFormat::Format32:
+    case DataFormat::Format32_32:
+    case DataFormat::Format32_32_32:
+    case DataFormat::Format32_32_32_32:
+        return true;
+    default:
+        return false;
+    }
+}
+
 constexpr DataFormat RemapDataFormat(const DataFormat format) {
     switch (format) {
     case DataFormat::Format11_11_10:
@@ -202,6 +216,8 @@ constexpr DataFormat RemapDataFormat(const DataFormat format) {
 
 constexpr NumberFormat RemapNumberFormat(const NumberFormat format, const DataFormat data_format) {
     switch (format) {
+    case NumberFormat::Snorm:
+        return Is32BitPerComponent(data_format) ? NumberFormat::Uint : format;
     case NumberFormat::Unorm: {
         switch (data_format) {
         case DataFormat::Format32:
@@ -270,6 +286,8 @@ constexpr NumberConversion MapNumberConversion(const NumberFormat num_fmt,
         default:
             return NumberConversion::None;
         }
+    case NumberFormat::Snorm:
+        return Is32BitPerComponent(data_fmt) ? NumberConversion::Raw32 : NumberConversion::None;
     case NumberFormat::Uscaled:
         return NumberConversion::UintToUscaled;
     case NumberFormat::Sscaled:
@@ -301,6 +319,14 @@ constexpr NumberConversion MapNumberConversion(const NumberFormat num_fmt,
         case DataFormat::Format16_16:
         case DataFormat::Format16_16_16_16:
             return NumberConversion::Sint16ToSnormNz;
+        case DataFormat::Format10_10_10_2:
+        case DataFormat::Format2_10_10_10:
+            return NumberConversion::Sint10ToSnormNz;
+        case DataFormat::Format32:
+        case DataFormat::Format32_32:
+        case DataFormat::Format32_32_32:
+        case DataFormat::Format32_32_32_32:
+            return NumberConversion::Raw32;
         default:
             UNREACHABLE_MSG("data_fmt = {}", u32(data_fmt));
         }
@@ -308,6 +334,49 @@ constexpr NumberConversion MapNumberConversion(const NumberFormat num_fmt,
     default:
         return NumberConversion::None;
     }
+}
+
+/// Returns the data format of a buffer. Format 15 is reserved and behaves like the invalid format.
+constexpr DataFormat BufferDataFormat(const DataFormat data_fmt) {
+    return u32(data_fmt) == 15 ? DataFormat::FormatInvalid : data_fmt;
+}
+
+/// Returns the number format to load a buffer format with. Unlike for images, a number format that
+/// the data format does not support is not converted.
+constexpr NumberFormat RemapBufferNumberFormat(const NumberFormat num_fmt,
+                                               const DataFormat data_fmt) {
+    if (data_fmt == DataFormat::FormatInvalid || Is32BitPerComponent(data_fmt)) {
+        // The dwords are loaded as they are.
+        return num_fmt == NumberFormat::Uint || num_fmt == NumberFormat::Sint ? num_fmt
+                                                                              : NumberFormat::Float;
+    }
+    if ((data_fmt == DataFormat::Format10_10_10_2 || data_fmt == DataFormat::Format2_10_10_10) &&
+        num_fmt == NumberFormat::SnormNz) {
+        // Components differ in size, so the conversion is a part of the unpacking.
+        return num_fmt;
+    }
+    return RemapNumberFormat(num_fmt, data_fmt);
+}
+
+/// Returns the conversion that follows the unpacking with the format of RemapBufferNumberFormat.
+constexpr NumberConversion MapBufferNumberConversion(const NumberFormat num_fmt,
+                                                     const DataFormat data_fmt) {
+    if (data_fmt == DataFormat::FormatInvalid || Is32BitPerComponent(data_fmt)) {
+        return NumberConversion::None;
+    }
+    if (num_fmt == NumberFormat::SnormNz) {
+        switch (data_fmt) {
+        case DataFormat::Format10_10_10_2:
+        case DataFormat::Format2_10_10_10:
+            return NumberConversion::None;
+        case DataFormat::Format10_11_11:
+        case DataFormat::Format11_11_10:
+            return NumberConversion::Sint8ToSnormNz;
+        default:
+            break;
+        }
+    }
+    return MapNumberConversion(num_fmt, data_fmt);
 }
 
 constexpr NumberClass GetNumberClass(const NumberFormat nfmt) {

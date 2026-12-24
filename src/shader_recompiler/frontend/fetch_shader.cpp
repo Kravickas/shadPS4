@@ -114,7 +114,8 @@ bool ParseFetchShader(const Shader::Info& info, FetchShaderData& out_fetch_data)
             attrib.dword_offset = loads[srsrc].dword_offset;
             attrib.inst_offset = word0 & 0xfff;
             attrib.instance_data = word1 & 0xff;
-            if (encoding == InstEncoding::MTBUF) {
+            attrib.is_typed = encoding == InstEncoding::MTBUF;
+            if (attrib.is_typed) {
                 attrib.data_format = (word0 >> 19) & 0xf;
                 attrib.num_format = (word0 >> 23) & 0x7;
             } else {

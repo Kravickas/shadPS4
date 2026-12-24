@@ -1181,10 +1181,9 @@ Id EmitContext::DefineFloat32ToUfloatM5(u32 mantissa_bits, const std::string_vie
     const auto finite{OpSelect(U32[1], is_overflow, ConstU32((31U << mantissa_bits) - 1U),
                                OpSelect(U32[1], is_denorm, denorm, norm))};
 
-    const auto result{
-        OpSelect(U32[1], is_zero, ConstU32(0U),
-                 OpSelect(U32[1], is_nan, ConstU32(31u << mantissa_bits | 1U),
-                          OpSelect(U32[1], is_inf, ConstU32(31U << mantissa_bits), finite)))};
+    const auto number{OpSelect(U32[1], is_zero, ConstU32(0U),
+                               OpSelect(U32[1], is_inf, ConstU32(31U << mantissa_bits), finite))};
+    const auto result{OpSelect(U32[1], is_nan, ConstU32((32U << mantissa_bits) - 1U), number)};
 
     OpReturnValue(result);
     OpFunctionEnd();
@@ -1205,7 +1204,9 @@ Id EmitContext::DefineUfloatM5ToFloat32(u32 mantissa_bits, const std::string_vie
     const Id a{OpSelect(F32[1], OpINotEqual(U1[1], mantissa, u32_zero_value),
                         OpFMul(F32[1], ConstF32(1.f / (1 << (14 + mantissa_bits))), mantissa_f),
                         f32_zero_value)};
-    const Id b{OpBitcast(F32[1], OpBitwiseOr(U32[1], mantissa, ConstU32(0x7f800000U)))};
+    // NaN loses its payload.
+    const Id b{OpBitcast(F32[1], OpSelect(U32[1], OpINotEqual(U1[1], mantissa, u32_zero_value),
+                                          ConstU32(0xffc00000U), ConstU32(0x7f800000U)))};
     const Id exponent_c{OpISub(U32[1], exponent, ConstU32(15U))};
     const Id scale_a{
         OpFDiv(F32[1], ConstF32(1.f),

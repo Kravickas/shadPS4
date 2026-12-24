@@ -61,6 +61,7 @@ union BufferInstInfo {
     BitField<21, 3, AmdGpu::NumberFormat> inst_num_fmt;
     BitField<24, 1, u64> sharp_source;
     BitField<25, 1, u64> format_x_op;
+    BitField<26, 1, u64> inst_typed; ///< The format comes from the instruction, not from the V#
     BitField<32, 16, u64> pc;
     BitField<48, 16, u64> flatbuf_off_dw;
 };

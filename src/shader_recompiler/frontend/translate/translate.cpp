@@ -1235,21 +1235,22 @@ void Translator::EmitFetch(const GcnInst& inst) {
 
         // Read the V# of the attribute to figure out component number and type.
         const auto buffer = attrib.GetSharp(info);
-        if (buffer.GetDataFmt() == AmdGpu::DataFormat::FormatInvalid) {
-            // There is no vertex input for the attribute, the load returns zero.
-            for (u32 i = 0; i < attrib.num_elements; i++) {
-                ir.SetVectorReg(dst_reg++, ir.Imm32(0.f));
-            }
-            continue;
-        }
         const bool is_integer =
             AmdGpu::IsInteger(buffer.GetNumberFmt(), buffer.GetNumberConversion());
-        const auto values =
-            buffer.IsVertexUnpacked()
-                ? IR::UnpackFormat32(ir, buffer.GetDataFmt(), buffer.GetNumberFmt(),
-                                     ir.BitCast<IR::U32>(IR::F32{ir.GetAttribute(attr, 0)}))
-                : ir.CompositeConstruct(ir.GetAttribute(attr, 0), ir.GetAttribute(attr, 1),
-                                        ir.GetAttribute(attr, 2), ir.GetAttribute(attr, 3));
+        const auto values = [&] {
+            if (buffer.GetDataFmt() == AmdGpu::DataFormat::FormatInvalid) {
+                // There is no vertex input for the attribute. The components are zero, but the
+                // constants of DST_SEL still apply.
+                const auto zero = ir.Imm32(0.f);
+                return ir.CompositeConstruct(zero, zero, zero, zero);
+            }
+            if (buffer.IsVertexUnpacked()) {
+                return IR::UnpackFormat32(ir, buffer.GetDataFmt(), buffer.GetNumberFmt(),
+                                          ir.BitCast<IR::U32>(IR::F32{ir.GetAttribute(attr, 0)}));
+            }
+            return ir.CompositeConstruct(ir.GetAttribute(attr, 0), ir.GetAttribute(attr, 1),
+                                         ir.GetAttribute(attr, 2), ir.GetAttribute(attr, 3));
+        }();
         const auto converted =
             IR::ApplyReadNumberConversionVec4(ir, values, buffer.GetNumberConversion());
         const auto swizzled = ApplySwizzle(ir, converted, buffer.LoadSwizzle(), is_integer);

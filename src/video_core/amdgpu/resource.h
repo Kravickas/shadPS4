@@ -69,27 +69,37 @@ struct Buffer {
     }
 
     CompMapping LoadSwizzle() const {
-        const auto dfmt = DataFormat(data_format);
+        const auto dfmt = GetDataFmt();
         return DstSelLoad(DstSelect(), NumComponents(dfmt));
     }
 
     CompMapping StoreSwizzle(bool is_format_x_op = false) const {
-        const auto dfmt = DataFormat(data_format);
+        const auto dfmt = GetDataFmt();
         return DstSelStore(DstSelect(), NumComponents(dfmt), is_format_x_op);
     }
 
     NumberFormat GetNumberFmt() const noexcept {
-        return RemapNumberFormat(NumberFormat(num_format), DataFormat(data_format));
+        return RemapBufferNumberFormat(NumberFormat(num_format), GetDataFmt());
     }
 
     DataFormat GetDataFmt() const noexcept {
-        return DataFormat(data_format);
+        return BufferDataFormat(DataFormat(data_format));
+    }
+
+    /// Returns true when the hardware drops the stores to the buffer.
+    bool IsReadOnly() const noexcept {
+        return (mtype & 4) != 0;
+    }
+
+    /// Returns true when an instruction offset is out of range for every index.
+    bool IsOffsetPastStride(u32 offset) const noexcept {
+        return stride != 0 && offset >= stride;
     }
 
     /// Returns true when there is no host vertex format that reads the same values, so the
     /// attribute is fetched as a raw dword and unpacked in the shader. The host has no 11_11_10 and
     /// 10_10_10_2 and the 2-bit component of its signed 2_10_10_10 formats is signed, which it is
-    /// not here.
+    /// not here. The 11-bit formats only hold floats, other number formats load constants.
     bool IsVertexUnpacked() const noexcept {
         switch (GetDataFmt()) {
         case DataFormat::Format11_11_10:
@@ -97,8 +107,11 @@ struct Buffer {
             return true;
         case DataFormat::Format2_10_10_10: {
             const auto nfmt = GetNumberFmt();
-            return nfmt == NumberFormat::Snorm || nfmt == NumberFormat::Sint;
+            return nfmt == NumberFormat::Snorm || nfmt == NumberFormat::Sint ||
+                   nfmt == NumberFormat::SnormNz;
         }
+        case DataFormat::Format10_11_11:
+            return GetNumberFmt() != NumberFormat::Float;
         default:
             return false;
         }
@@ -113,7 +126,7 @@ struct Buffer {
     }
 
     NumberConversion GetNumberConversion() const noexcept {
-        return MapNumberConversion(NumberFormat(num_format), DataFormat(data_format));
+        return MapBufferNumberConversion(NumberFormat(num_format), GetDataFmt());
     }
 
     u32 GetStride() const noexcept {

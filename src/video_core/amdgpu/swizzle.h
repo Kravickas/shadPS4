@@ -125,8 +125,6 @@ inline CompMapping DstSelStore(CompMapping dst_sel, u32 num_comps, bool is_forma
             out = comp.Get(ChannelIndex(s));
         } else if (s == CompSwizzle::One || s == CompSwizzle::RawOne) {
             out = CompSwizzle(s);
-        } else if (s == CompSwizzle::Reserved3 && swap == CompSwap::Standard) {
-            out = CompSwizzle::Alpha;
         }
         swizzle.Set(c, out);
     }

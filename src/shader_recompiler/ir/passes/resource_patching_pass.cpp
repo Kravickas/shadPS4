@@ -566,8 +566,8 @@ IR::U32 CalculateBufferAddress(IR::IREmitter& ir, const IR::Inst& inst, const In
                                const AmdGpu::Buffer& buffer, u32 stride) {
     const auto inst_info = inst.Flags<IR::BufferInstInfo>();
     const u32 inst_offset = inst_info.inst_offset.Value();
-    const auto is_inst_typed = inst_info.inst_data_fmt != AmdGpu::DataFormat::FormatInvalid;
-    const auto data_format = is_inst_typed ? inst_info.inst_data_fmt.Value() : buffer.GetDataFmt();
+    const auto data_format =
+        inst_info.inst_typed ? inst_info.inst_data_fmt.Value() : buffer.GetDataFmt();
     const u32 shift = BufferAddressShift(inst, data_format);
     const u32 mask = (1 << shift) - 1;
     const IR::U32 soffset = IR::GetBufferSOffsetArg(&inst);
@@ -636,6 +636,60 @@ IR::U32 CalculateBufferAddress(IR::IREmitter& ir, const IR::Inst& inst, const In
     return buffer_offset;
 }
 
+/// Removes the accesses that the hardware does not make. Formatted loads still go through number
+/// conversion and DST_SEL then, so they are left to the buffer format lowering.
+bool RemoveBufferAccess(IR::Inst& inst, const AmdGpu::Buffer& buffer) {
+    if (!buffer) {
+        return false;
+    }
+    const auto inst_info = inst.Flags<IR::BufferInstInfo>();
+    // A V# with the invalid format can only be accessed with a format from the instruction.
+    const bool is_invalid_format = buffer.data_format == 0;
+    const bool is_load_removed =
+        is_invalid_format ||
+        (inst_info.index_enable && buffer.IsOffsetPastStride(inst_info.inst_offset));
+
+    IR::IREmitter ir{*inst.GetParent(), IR::Block::InstructionList::s_iterator_to(inst)};
+    const IR::U32 zero = ir.Imm32(0U);
+    const auto remove_load = [&](auto&& get_value) {
+        if (is_load_removed) {
+            inst.ReplaceUsesWithAndRemove(get_value());
+        }
+        return is_load_removed;
+    };
+    const auto remove_store = [&](bool is_removed) {
+        if (is_removed) {
+            inst.Invalidate();
+        }
+        return is_removed;
+    };
+    switch (inst.GetOpcode()) {
+    case IR::Opcode::LoadBufferU8:
+        return remove_load([&] { return ir.UConvert(8, zero); });
+    case IR::Opcode::LoadBufferU16:
+        return remove_load([&] { return ir.UConvert(16, zero); });
+    case IR::Opcode::LoadBufferU32:
+        return remove_load([&] { return zero; });
+    case IR::Opcode::LoadBufferU32x2:
+        return remove_load([&] { return ir.CompositeConstruct(zero, zero); });
+    case IR::Opcode::LoadBufferU32x3:
+        return remove_load([&] { return ir.CompositeConstruct(zero, zero, zero); });
+    case IR::Opcode::LoadBufferU32x4:
+        return remove_load([&] { return ir.CompositeConstruct(zero, zero, zero, zero); });
+    case IR::Opcode::StoreBufferU8:
+    case IR::Opcode::StoreBufferU16:
+    case IR::Opcode::StoreBufferU32:
+    case IR::Opcode::StoreBufferU32x2:
+    case IR::Opcode::StoreBufferU32x3:
+    case IR::Opcode::StoreBufferU32x4:
+        return remove_store(is_invalid_format || buffer.IsReadOnly());
+    case IR::Opcode::StoreBufferFormatF32:
+        return remove_store(buffer.IsReadOnly());
+    default:
+        return false;
+    }
+}
+
 void PatchBufferArgs(IR::Inst& inst, Info& info) {
     const auto handle = inst.Arg(0);
     const auto buffer_res = info.buffers[handle.U32()];
@@ -643,6 +697,10 @@ void PatchBufferArgs(IR::Inst& inst, Info& info) {
 
     // Address of constant buffer reads can be calculated at IR emission time.
     if (inst.GetOpcode() == IR::Opcode::ReadConstBuffer) {
+        return;
+    }
+
+    if (buffer_res.buffer_type == BufferType::Guest && RemoveBufferAccess(inst, buffer)) {
         return;
     }
 
@@ -934,7 +992,8 @@ void PatchImageArgs(IR::Inst& inst, Info& info) {
                 texel = ApplySwizzle(ir, texel, image.StoreSwizzle(), is_integer);
             }
             const auto converted =
-                ApplyWriteNumberConversionVec4(ir, texel, image.GetNumberConversion());
+                ApplyImageWriteConversionVec4(ir, texel, AmdGpu::NumberFormat(image.num_format),
+                                              AmdGpu::DataFormat(image.data_format));
             inst.SetArg(4, converted);
         }
     }

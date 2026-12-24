@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <bitset>
 
 #include "common/small_vector.h"
@@ -31,6 +32,7 @@ struct VertexAttribute {
     u8 instance_data; ///< Indicates that the buffer will be accessed in instance rate
     u8 data_format;   ///< Data format override when typed buffer loads are used
     u8 num_format;    ///< Number format override when typed buffer loads are used
+    bool is_typed;    ///< Typed buffer load is used
 
     InstanceIdType GetStepRate() const {
         return static_cast<InstanceIdType>(instance_data);
@@ -38,12 +40,13 @@ struct VertexAttribute {
 
     constexpr AmdGpu::Buffer GetSharp(const Shader::Info& info) const noexcept {
         auto buffer = info.ReadUdReg<AmdGpu::Buffer>(sgpr_base, dword_offset);
-        if (buffer.stride != 0 && inst_offset >= buffer.stride) {
-            // An offset past the record is out of range for every index, the load returns zero.
+        if (inst_offset >= (buffer.stride != 0 ? buffer.stride : buffer.num_records)) {
+            // An offset past the record, or past the end of a buffer without a stride, is out of
+            // range for every index and memory reads as zero.
             buffer.num_records = 0;
         }
         buffer.base_address += inst_offset;
-        if (data_format) {
+        if (is_typed) {
             buffer.data_format = data_format;
             buffer.num_format = num_format;
             // Table 8.4 Buffer Instructions [Sea Islands Series Instruction Set Architecture]
@@ -55,6 +58,12 @@ struct VertexAttribute {
             buffer.dst_sel_y = u32(dst_sel.g);
             buffer.dst_sel_z = u32(dst_sel.b);
             buffer.dst_sel_w = u32(dst_sel.a);
+        }
+        // The address is aligned down to the size of the element, up to a dword.
+        const u32 alignment =
+            std::clamp(AmdGpu::NumBitsPerElement(buffer.GetDataFmt()) / 8, 1U, 4U);
+        if (buffer.stride % alignment == 0) {
+            buffer.base_address &= ~u64(alignment - 1);
         }
         return buffer;
     }
