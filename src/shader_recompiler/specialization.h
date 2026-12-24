@@ -52,6 +52,7 @@ struct ImageSpecialization {
     bool is_storage = false;
     bool is_srgb = false;
     AmdGpu::DataFormat data_format{};
+    AmdGpu::NumberFormat num_format{};
     AmdGpu::CompMapping dst_sel{};
     AmdGpu::NumberConversion num_conversion{};
     // FIXME any pipeline cache changes needed?
@@ -141,9 +142,14 @@ struct StageSpecialization {
                          spec.is_storage = desc.is_written;
                          if (spec.is_storage) {
                              spec.data_format = AmdGpu::DataFormat(sharp.data_format);
+                             spec.num_format = AmdGpu::NumberFormat(sharp.num_format);
                              spec.dst_sel = sharp.DstSelect();
                          } else {
                              spec.is_srgb = sharp.GetNumberFmt() == AmdGpu::NumberFormat::Srgb;
+                             if (desc.HasShaderSwizzle(sharp)) {
+                                 spec.data_format = AmdGpu::DataFormat(sharp.data_format);
+                                 spec.dst_sel = sharp.DstSelect();
+                             }
                          }
                          spec.num_conversion = sharp.GetNumberConversion();
                          spec.num_bindings = desc.NumBindings(*info);

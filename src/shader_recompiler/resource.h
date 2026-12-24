@@ -175,6 +175,12 @@ struct ImageResource {
         return true;
     }
 
+    /// The image view applies the swizzle of sampled images, unless a number conversion follows it.
+    bool HasShaderSwizzle(const AmdGpu::Image& image) const {
+        return is_written ||
+               (!is_depth && image.GetNumberConversion() != AmdGpu::NumberConversion::None);
+    }
+
     u32 NumBindings(const auto& info) const {
         const AmdGpu::Image tsharp = GetSharp(info);
         return (mip_fallback_mode == MipStorageFallbackMode::DynamicIndex)

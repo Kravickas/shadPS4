@@ -67,8 +67,7 @@ ImageViewInfo::ImageViewInfo(const AmdGpu::Image& image, const Shader::ImageReso
     range.extent.layers = image.NumViewLayers(desc.is_array);
     type = image.GetViewType(desc.is_array);
     min_lod = static_cast<u32>(image.min_lod);
-    if (!is_storage) {
-        // Storage views must use identity, their swizzle is applied in the shader.
+    if (!desc.HasShaderSwizzle(image)) {
         mapping = AmdGpu::ImageViewMapping(image.LoadSwizzle(), AmdGpu::IsInteger(nfmt));
     }
 }

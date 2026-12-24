@@ -716,7 +716,7 @@ void PatchImageSampleArgs(IR::Inst& inst, Info& info, const ImageResource& image
     const auto sampler = sampler_res.GetSharp(info);
 
     IR::IREmitter ir{*inst.GetParent(), IR::Block::InstructionList::s_iterator_to(inst)};
-    const auto inst_info = inst.Flags<IR::TextureInstInfo>();
+    auto inst_info = inst.Flags<IR::TextureInstInfo>();
     const auto view_type = image.GetViewType(image_res.is_array);
 
     IR::Inst* body1 = inst.Arg(2).Inst();
@@ -868,6 +868,23 @@ void PatchImageSampleArgs(IR::Inst& inst, Info& info, const ImageResource& image
                                                  : IR::F32{};
     const IR::F32 lod_clamp = inst_info.has_lod_clamp ? get_addr_reg(addr_reg++) : IR::F32{};
 
+    const auto conversion = image.GetNumberConversion();
+    const bool is_integer = AmdGpu::IsInteger(image.GetNumberFmt(), conversion);
+    const bool has_shader_swizzle = image_res.HasShaderSwizzle(image);
+    if (inst_info.is_gather && has_shader_swizzle) {
+        const auto swizzle = image.LoadSwizzle();
+        const auto selected = swizzle.Get(inst_info.gather_comp);
+        if (!AmdGpu::IsChannel(selected)) {
+            const auto zero = ir.Imm32(0.f);
+            const auto constants =
+                AmdGpu::CompMapping{.r = selected, .g = selected, .b = selected, .a = selected};
+            inst.ReplaceUsesWith(ApplySwizzle(ir, ir.CompositeConstruct(zero, zero, zero, zero),
+                                              constants, is_integer));
+            return;
+        }
+        inst_info.gather_comp.Assign(AmdGpu::ChannelIndex(selected));
+    }
+
     auto texel = [&] -> IR::Value {
         if (is_msaa) {
             return ir.ImageRead(handle, coords, {}, ir.Imm32(0U), inst_info);
@@ -894,9 +911,21 @@ void PatchImageSampleArgs(IR::Inst& inst, Info& info, const ImageResource& image
         return ir.ImageSampleImplicitLod(handle, coords, bias, offset, inst_info);
     }();
 
-    auto converted = ApplyReadNumberConversionVec4(ir, texel, image.GetNumberConversion());
+    if (inst_info.is_gather && has_shader_swizzle) {
+        const auto convert = [&](u32 i) {
+            return ApplyReadNumberConversion(ir, IR::F32{ir.CompositeExtract(texel, i)}, conversion,
+                                             inst_info.gather_comp);
+        };
+        inst.ReplaceUsesWith(ir.CompositeConstruct(convert(0), convert(1), convert(2), convert(3)));
+        return;
+    }
+
+    auto converted = ApplyReadNumberConversionVec4(ir, texel, conversion);
     if (sampler.force_degamma && image.GetNumberFmt() != AmdGpu::NumberFormat::Srgb) {
-        converted = ApplyForceDegamma(ir, texel);
+        converted = ApplyForceDegamma(ir, converted);
+    }
+    if (has_shader_swizzle) {
+        converted = ApplySwizzle(ir, converted, image.LoadSwizzle(), is_integer);
     }
     inst.ReplaceUsesWith(converted);
 }
@@ -975,8 +1004,7 @@ void PatchImageArgs(IR::Inst& inst, Info& info) {
     if (inst.GetOpcode() == IR::Opcode::ImageRead) {
         const auto texel = ir.ImageRead(image_handle, coords, lod, ms, inst_info);
         auto converted = ApplyReadNumberConversionVec4(ir, texel, image.GetNumberConversion());
-        if (is_storage) {
-            // Storage image requires shader swizzle.
+        if (image_res.HasShaderSwizzle(image)) {
             converted = ApplySwizzle(ir, converted, image.LoadSwizzle(), is_integer);
         }
         inst.ReplaceUsesWith(converted);

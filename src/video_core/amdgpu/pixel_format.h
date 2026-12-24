@@ -113,7 +113,10 @@ enum class NumberConversion : u8 {
     Unorm8ToUbnorm = 8,
     Unorm16ToUbnorm = 9,
     Raw32 = 10,
-    Sint10ToSnormNz = 11,
+    Uint10ToSnorm = 11,
+    Uint10ToSscaled = 12,
+    Uint10ToSint = 13,
+    Uint10ToSnormNz = 14,
 };
 
 union CompMapping {
@@ -203,6 +206,10 @@ constexpr bool Is32BitPerComponent(const DataFormat format) {
     }
 }
 
+constexpr bool Is10BitPerComponent(const DataFormat format) {
+    return format == DataFormat::Format10_10_10_2 || format == DataFormat::Format2_10_10_10;
+}
+
 constexpr DataFormat RemapDataFormat(const DataFormat format) {
     switch (format) {
     case DataFormat::Format11_11_10:
@@ -215,6 +222,10 @@ constexpr DataFormat RemapDataFormat(const DataFormat format) {
 }
 
 constexpr NumberFormat RemapNumberFormat(const NumberFormat format, const DataFormat data_format) {
+    if (Is10BitPerComponent(data_format) && format != NumberFormat::Unorm) {
+        // Hosts may lack the signed formats, and those have a signed 2-bit component.
+        return NumberFormat::Uint;
+    }
     switch (format) {
     case NumberFormat::Snorm:
         return Is32BitPerComponent(data_format) ? NumberFormat::Uint : format;
@@ -263,6 +274,22 @@ constexpr NumberFormat RemapNumberFormat(const NumberFormat format, const DataFo
 
 constexpr NumberConversion MapNumberConversion(const NumberFormat num_fmt,
                                                const DataFormat data_fmt) {
+    if (Is10BitPerComponent(data_fmt)) {
+        switch (num_fmt) {
+        case NumberFormat::Snorm:
+            return NumberConversion::Uint10ToSnorm;
+        case NumberFormat::Uscaled:
+            return NumberConversion::UintToUscaled;
+        case NumberFormat::Sscaled:
+            return NumberConversion::Uint10ToSscaled;
+        case NumberFormat::Sint:
+            return NumberConversion::Uint10ToSint;
+        case NumberFormat::SnormNz:
+            return NumberConversion::Uint10ToSnormNz;
+        default:
+            return NumberConversion::None;
+        }
+    }
     switch (num_fmt) {
     case NumberFormat::Unorm: {
         switch (data_fmt) {
@@ -319,9 +346,6 @@ constexpr NumberConversion MapNumberConversion(const NumberFormat num_fmt,
         case DataFormat::Format16_16:
         case DataFormat::Format16_16_16_16:
             return NumberConversion::Sint16ToSnormNz;
-        case DataFormat::Format10_10_10_2:
-        case DataFormat::Format2_10_10_10:
-            return NumberConversion::Sint10ToSnormNz;
         case DataFormat::Format32:
         case DataFormat::Format32_32:
         case DataFormat::Format32_32_32:
@@ -350,10 +374,15 @@ constexpr NumberFormat RemapBufferNumberFormat(const NumberFormat num_fmt,
         return num_fmt == NumberFormat::Uint || num_fmt == NumberFormat::Sint ? num_fmt
                                                                               : NumberFormat::Float;
     }
-    if ((data_fmt == DataFormat::Format10_10_10_2 || data_fmt == DataFormat::Format2_10_10_10) &&
-        num_fmt == NumberFormat::SnormNz) {
-        // Components differ in size, so the conversion is a part of the unpacking.
-        return num_fmt;
+    if (Is10BitPerComponent(data_fmt)) {
+        switch (num_fmt) {
+        case NumberFormat::Uscaled:
+            return NumberFormat::Uint;
+        case NumberFormat::Sscaled:
+            return NumberFormat::Sint;
+        default:
+            return num_fmt;
+        }
     }
     return RemapNumberFormat(num_fmt, data_fmt);
 }
@@ -364,17 +393,19 @@ constexpr NumberConversion MapBufferNumberConversion(const NumberFormat num_fmt,
     if (data_fmt == DataFormat::FormatInvalid || Is32BitPerComponent(data_fmt)) {
         return NumberConversion::None;
     }
-    if (num_fmt == NumberFormat::SnormNz) {
-        switch (data_fmt) {
-        case DataFormat::Format10_10_10_2:
-        case DataFormat::Format2_10_10_10:
-            return NumberConversion::None;
-        case DataFormat::Format10_11_11:
-        case DataFormat::Format11_11_10:
-            return NumberConversion::Sint8ToSnormNz;
+    if (Is10BitPerComponent(data_fmt)) {
+        switch (num_fmt) {
+        case NumberFormat::Uscaled:
+            return NumberConversion::UintToUscaled;
+        case NumberFormat::Sscaled:
+            return NumberConversion::SintToSscaled;
         default:
-            break;
+            return NumberConversion::None;
         }
+    }
+    if (num_fmt == NumberFormat::SnormNz &&
+        (data_fmt == DataFormat::Format10_11_11 || data_fmt == DataFormat::Format11_11_10)) {
+        return NumberConversion::Sint8ToSnormNz;
     }
     return MapNumberConversion(num_fmt, data_fmt);
 }
@@ -402,7 +433,8 @@ constexpr bool IsInteger(const NumberFormat nfmt) {
 /// Returns true when the shader gets the integers as they are. When they are converted to float,
 /// SEL_1 is 1.0 like for the other float formats.
 constexpr bool IsInteger(const NumberFormat nfmt, const NumberConversion num_conversion) {
-    return IsInteger(nfmt) && num_conversion == NumberConversion::None;
+    return IsInteger(nfmt) && (num_conversion == NumberConversion::None ||
+                               num_conversion == NumberConversion::Uint10ToSint);
 }
 
 constexpr bool IsBlockCoded(DataFormat format) {

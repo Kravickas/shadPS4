@@ -182,8 +182,8 @@ void Translator::ExportRenderTarget(const GcnInst& inst) {
         if (swizzled_comp.IsEmpty()) {
             continue;
         }
-        auto converted = ApplyWriteNumberConversion(
-            ir, swizzled_comp, AmdGpu::NumberConversion(color_buffer.num_conversion));
+        auto converted = ApplyExportNumberConversion(
+            ir, swizzled_comp, AmdGpu::NumberConversion(color_buffer.num_conversion), i);
         if (color_buffer.needs_unorm_fixup) {
             // FIXME: Fix-up for GPUs where float-to-unorm rounding is off from expected.
             converted = ir.FPSub(converted, ir.Imm32(1.f / 127500.f));

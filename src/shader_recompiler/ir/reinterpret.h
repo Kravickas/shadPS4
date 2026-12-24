@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <bit>
 #include <limits>
 
@@ -33,59 +34,35 @@ inline U32 RotateLeft(IREmitter& ir, const U32& value, u32 amount) {
                         U32{ir.ShiftRightLogical(value, ir.Imm32(32 - amount))});
 }
 
-/// Converts the integers of a 2_10_10_10 SNORM_NZ texel. The 2-bit component is unsigned, so it is
-/// converted as unorm.
-inline Value ConvertSint10ToSnormNz(IREmitter& ir, const Value& value) {
-    const auto convert = [&](u32 comp) -> F32 {
-        const U32 raw = ir.BitCast<U32>(F32{ir.CompositeExtract(value, comp)});
-        if (comp == 3) {
-            const U32 bits = ir.BitwiseAnd(raw, ir.Imm32(3U));
+/// Converts a component of a 2_10_10_10 texel from the unsigned host format. The 2-bit component
+/// has no sign.
+inline F32 ConvertUint10(IREmitter& ir, const F32& value, AmdGpu::NumberConversion conversion,
+                         u32 comp) {
+    const U32 bits = ir.BitCast<U32>(value);
+    if (comp == 3) {
+        switch (conversion) {
+        case AmdGpu::NumberConversion::Uint10ToSint:
+            return value;
+        case AmdGpu::NumberConversion::Uint10ToSscaled:
+            return ir.ConvertUToF(32, 32, bits);
+        default:
             return ir.FPDiv(ir.ConvertUToF(32, 32, bits), ir.Imm32(3.f));
         }
-        const U32 twice_plus_one = ir.IAdd(ir.IMul(raw, ir.Imm32(2)), ir.Imm32(1));
+    }
+    const U32 sint = ir.BitFieldExtract(bits, ir.Imm32(0U), ir.Imm32(10U), true);
+    switch (conversion) {
+    case AmdGpu::NumberConversion::Uint10ToSint:
+        return ir.BitCast<F32>(sint);
+    case AmdGpu::NumberConversion::Uint10ToSscaled:
+        return ir.ConvertSToF(32, 32, sint);
+    case AmdGpu::NumberConversion::Uint10ToSnorm:
+        return ir.FPMax(ir.FPDiv(ir.ConvertSToF(32, 32, sint), ir.Imm32(511.f)), ir.Imm32(-1.f));
+    case AmdGpu::NumberConversion::Uint10ToSnormNz: {
+        const U32 twice_plus_one = ir.IAdd(ir.IMul(sint, ir.Imm32(2)), ir.Imm32(1));
         return ir.FPDiv(ir.ConvertSToF(32, 32, twice_plus_one), ir.Imm32(1023.f));
-    };
-    return ir.CompositeConstruct(convert(0), convert(1), convert(2), convert(3));
-}
-
-/// Unpacks a packed 32-bit buffer format to a vec4, with zero in the missing components.
-/// 11_11_10 and 10_10_10_2 hold the same fields as 10_11_11 and 2_10_10_10, but with the narrow
-/// one in the low bits as X, so they are rotated to have it on the top.
-inline Value UnpackFormat32(IREmitter& ir, AmdGpu::DataFormat data_format,
-                            AmdGpu::NumberFormat num_format, const U32& value) {
-    const auto unpack_2_10_10_10 = [&](const U32& packed) -> Value {
-        if (num_format != AmdGpu::NumberFormat::SnormNz) {
-            return ir.Unpack2_10_10_10(num_format, packed);
-        }
-        return ConvertSint10ToSnormNz(ir, ir.Unpack2_10_10_10(AmdGpu::NumberFormat::Sint, packed));
-    };
-    if ((data_format == AmdGpu::DataFormat::Format10_11_11 ||
-         data_format == AmdGpu::DataFormat::Format11_11_10) &&
-        num_format != AmdGpu::NumberFormat::Float) {
-        // The 11-bit formats only hold floats, the components of other number formats are zero.
-        const F32 zero = ir.Imm32(0.f);
-        return ir.CompositeConstruct(zero, zero, zero, zero);
-    }
-    switch (data_format) {
-    case AmdGpu::DataFormat::Format10_11_11: {
-        const Value xyz = ir.Unpack10_11_11(num_format, value);
-        return ir.CompositeConstruct(ir.CompositeExtract(xyz, 0), ir.CompositeExtract(xyz, 1),
-                                     ir.CompositeExtract(xyz, 2), ir.Imm32(0.f));
-    }
-    case AmdGpu::DataFormat::Format11_11_10: {
-        const Value yzx = ir.Unpack10_11_11(num_format, RotateLeft(ir, value, 22));
-        return ir.CompositeConstruct(ir.CompositeExtract(yzx, 2), ir.CompositeExtract(yzx, 0),
-                                     ir.CompositeExtract(yzx, 1), ir.Imm32(0.f));
-    }
-    case AmdGpu::DataFormat::Format2_10_10_10:
-        return unpack_2_10_10_10(value);
-    case AmdGpu::DataFormat::Format10_10_10_2: {
-        const Value yzwx = unpack_2_10_10_10(RotateLeft(ir, value, 30));
-        return ir.CompositeConstruct(ir.CompositeExtract(yzwx, 3), ir.CompositeExtract(yzwx, 0),
-                                     ir.CompositeExtract(yzwx, 1), ir.CompositeExtract(yzwx, 2));
     }
     default:
-        UNREACHABLE_MSG("Unsupported packed data format: {}", data_format);
+        UNREACHABLE();
     }
 }
 
@@ -124,8 +101,13 @@ inline F32 ApplyUbnormToUnorm(IREmitter& ir, const F32& value, u32 max) {
 
 /// Applies a number conversion in the read direction.
 inline F32 ApplyReadNumberConversion(IREmitter& ir, const F32& value,
-                                     const AmdGpu::NumberConversion& conversion) {
+                                     const AmdGpu::NumberConversion& conversion, u32 comp = 0) {
     switch (conversion) {
+    case AmdGpu::NumberConversion::Uint10ToSnorm:
+    case AmdGpu::NumberConversion::Uint10ToSscaled:
+    case AmdGpu::NumberConversion::Uint10ToSint:
+    case AmdGpu::NumberConversion::Uint10ToSnormNz:
+        return ConvertUint10(ir, value, conversion, comp);
     case AmdGpu::NumberConversion::None:
         return value;
     case AmdGpu::NumberConversion::UintToUscaled:
@@ -170,14 +152,53 @@ inline Value ApplyReadNumberConversionVec4(IREmitter& ir, const Value& value,
     if (conversion == AmdGpu::NumberConversion::None) {
         return value;
     }
-    if (conversion == AmdGpu::NumberConversion::Sint10ToSnormNz) {
-        return ConvertSint10ToSnormNz(ir, value);
-    }
-    const auto x = ApplyReadNumberConversion(ir, F32{ir.CompositeExtract(value, 0)}, conversion);
-    const auto y = ApplyReadNumberConversion(ir, F32{ir.CompositeExtract(value, 1)}, conversion);
-    const auto z = ApplyReadNumberConversion(ir, F32{ir.CompositeExtract(value, 2)}, conversion);
-    const auto w = ApplyReadNumberConversion(ir, F32{ir.CompositeExtract(value, 3)}, conversion);
+    const auto x = ApplyReadNumberConversion(ir, F32{ir.CompositeExtract(value, 0)}, conversion, 0);
+    const auto y = ApplyReadNumberConversion(ir, F32{ir.CompositeExtract(value, 1)}, conversion, 1);
+    const auto z = ApplyReadNumberConversion(ir, F32{ir.CompositeExtract(value, 2)}, conversion, 2);
+    const auto w = ApplyReadNumberConversion(ir, F32{ir.CompositeExtract(value, 3)}, conversion, 3);
     return ir.CompositeConstruct(x, y, z, w);
+}
+
+/// Unpacks a packed 32-bit buffer format to a vec4, with zero in the missing components.
+/// 11_11_10 and 10_10_10_2 hold the same fields as 10_11_11 and 2_10_10_10, but with the narrow
+/// one in the low bits as X, so they are rotated to have it on the top.
+inline Value UnpackFormat32(IREmitter& ir, AmdGpu::DataFormat data_format,
+                            AmdGpu::NumberFormat num_format, const U32& value) {
+    const auto unpack_2_10_10_10 = [&](const U32& packed) -> Value {
+        if (num_format != AmdGpu::NumberFormat::SnormNz) {
+            return ir.Unpack2_10_10_10(num_format, packed);
+        }
+        const Value uint = ir.Unpack2_10_10_10(AmdGpu::NumberFormat::Uint, packed);
+        return ApplyReadNumberConversionVec4(ir, uint, AmdGpu::NumberConversion::Uint10ToSnormNz);
+    };
+    if ((data_format == AmdGpu::DataFormat::Format10_11_11 ||
+         data_format == AmdGpu::DataFormat::Format11_11_10) &&
+        num_format != AmdGpu::NumberFormat::Float) {
+        // The 11-bit formats only hold floats, the components of other number formats are zero.
+        const F32 zero = ir.Imm32(0.f);
+        return ir.CompositeConstruct(zero, zero, zero, zero);
+    }
+    switch (data_format) {
+    case AmdGpu::DataFormat::Format10_11_11: {
+        const Value xyz = ir.Unpack10_11_11(num_format, value);
+        return ir.CompositeConstruct(ir.CompositeExtract(xyz, 0), ir.CompositeExtract(xyz, 1),
+                                     ir.CompositeExtract(xyz, 2), ir.Imm32(0.f));
+    }
+    case AmdGpu::DataFormat::Format11_11_10: {
+        const Value yzx = ir.Unpack10_11_11(num_format, RotateLeft(ir, value, 22));
+        return ir.CompositeConstruct(ir.CompositeExtract(yzx, 2), ir.CompositeExtract(yzx, 0),
+                                     ir.CompositeExtract(yzx, 1), ir.Imm32(0.f));
+    }
+    case AmdGpu::DataFormat::Format2_10_10_10:
+        return unpack_2_10_10_10(value);
+    case AmdGpu::DataFormat::Format10_10_10_2: {
+        const Value yzwx = unpack_2_10_10_10(RotateLeft(ir, value, 30));
+        return ir.CompositeConstruct(ir.CompositeExtract(yzwx, 3), ir.CompositeExtract(yzwx, 0),
+                                     ir.CompositeExtract(yzwx, 1), ir.CompositeExtract(yzwx, 2));
+    }
+    default:
+        UNREACHABLE_MSG("Unsupported packed data format: {}", data_format);
+    }
 }
 
 /// Applies a number conversion in the write direction.
@@ -293,7 +314,7 @@ inline U32 EncodeHalf(IREmitter& ir, const F32& value) {
 /// Converts a component to the integer that a formatted store writes for it, which may have bits
 /// set above num_bits. Stores have no scaled formats, they are stored as the normalized ones.
 inline U32 EncodeComponent(IREmitter& ir, const F32& value, AmdGpu::NumberFormat num_format,
-                           u32 num_bits) {
+                           u32 num_bits, bool has_2_bit_sign = false) {
     const U32 raw = ir.BitCast<U32>(value);
     const u32 unsigned_max = std::numeric_limits<u32>::max() >> (32 - num_bits);
     const u32 signed_max = unsigned_max >> 1;
@@ -304,7 +325,7 @@ inline U32 EncodeComponent(IREmitter& ir, const F32& value, AmdGpu::NumberFormat
             // Only the upper half has the value.
             return ir.ShiftLeftLogical(EncodeComponent(ir, value, num_format, 16), ir.Imm32(16U));
         }
-        if (num_bits != 2) {
+        if (num_bits != 2 || has_2_bit_sign) {
             const U1 is_negative = ir.FPLessThan(value, ir.Imm32(0.f));
             const F32 abs{ir.Select(is_negative, ir.FPNeg(value), value)};
             // NaN is stored as zero.
@@ -331,7 +352,7 @@ inline U32 EncodeComponent(IREmitter& ir, const F32& value, AmdGpu::NumberFormat
         if (num_bits == 32) {
             return raw;
         }
-        if (num_bits != 2) {
+        if (num_bits != 2 || has_2_bit_sign) {
             return ir.SClamp(raw, ir.Imm32(~signed_max), ir.Imm32(signed_max));
         }
         [[fallthrough]];
@@ -355,37 +376,79 @@ inline U32 EncodeComponent(IREmitter& ir, const F32& value, AmdGpu::NumberFormat
     }
 }
 
-/// Applies the number conversion of an image store. The host converts the formats it has itself.
+/// Applies the number conversion of a color export to a 2_10_10_10 target, which unlike everything
+/// else has a sign in the 2-bit component.
+inline F32 ApplyExportNumberConversion(IREmitter& ir, const F32& value,
+                                       AmdGpu::NumberConversion conversion, u32 comp) {
+    const auto num_format = [&] {
+        switch (conversion) {
+        case AmdGpu::NumberConversion::Uint10ToSnorm:
+        case AmdGpu::NumberConversion::Uint10ToSscaled:
+            return AmdGpu::NumberFormat::Snorm;
+        case AmdGpu::NumberConversion::Uint10ToSint:
+            return AmdGpu::NumberFormat::Sint;
+        default:
+            return AmdGpu::NumberFormat::Unorm;
+        }
+    }();
+    if (num_format == AmdGpu::NumberFormat::Unorm) {
+        return ApplyWriteNumberConversion(ir, value, conversion);
+    }
+    const u32 num_bits = comp == 3 ? 2 : 10;
+    const U32 encoded = EncodeComponent(ir, value, num_format, num_bits, true);
+    return ir.BitCast<F32>(U32{ir.BitwiseAnd(encoded, ir.Imm32((1U << num_bits) - 1))});
+}
+
+/// Applies the number conversion of an image store.
 inline Value ApplyImageWriteConversionVec4(IREmitter& ir, const Value& value,
                                            AmdGpu::NumberFormat num_format,
                                            AmdGpu::DataFormat data_format) {
     const auto conversion = AmdGpu::MapNumberConversion(num_format, data_format);
+    const bool is_10_bit = AmdGpu::Is10BitPerComponent(data_format);
+    const u32 num_components = std::max(AmdGpu::NumComponents(data_format), 1U);
+    const u32 component_bits =
+        is_10_bit ? 10 : AmdGpu::NumBitsPerElement(data_format) / num_components;
+    bool is_host_norm = false;
     switch (conversion) {
+    case AmdGpu::NumberConversion::None:
+        // Hosts differ in rounding, so the value is rounded before the host converts it.
+        is_host_norm = (num_format == AmdGpu::NumberFormat::Unorm ||
+                        num_format == AmdGpu::NumberFormat::Snorm) &&
+                       (component_bits == 8 || component_bits == 10 || component_bits == 16) &&
+                       u32(data_format) <= u32(AmdGpu::DataFormat::Format16_16_16_16);
+        if (!is_host_norm) {
+            return value;
+        }
+        break;
     case AmdGpu::NumberConversion::UintToUscaled:
     case AmdGpu::NumberConversion::SintToSscaled:
     case AmdGpu::NumberConversion::Sint8ToSnormNz:
     case AmdGpu::NumberConversion::Sint16ToSnormNz:
-    case AmdGpu::NumberConversion::Sint10ToSnormNz:
+    case AmdGpu::NumberConversion::Uint10ToSnorm:
+    case AmdGpu::NumberConversion::Uint10ToSscaled:
+    case AmdGpu::NumberConversion::Uint10ToSint:
+    case AmdGpu::NumberConversion::Uint10ToSnormNz:
     case AmdGpu::NumberConversion::Raw32:
         break;
     default:
         return ApplyWriteNumberConversionVec4(ir, value, conversion);
     }
-    const auto host_format = AmdGpu::RemapDataFormat(data_format);
-    const bool is_10_bit = host_format == AmdGpu::DataFormat::Format2_10_10_10;
-    const bool is_signed =
-        AmdGpu::RemapNumberFormat(num_format, data_format) == AmdGpu::NumberFormat::Sint;
+    const auto host_num_format = AmdGpu::RemapNumberFormat(num_format, data_format);
     const auto encode = [&](u32 comp) -> F32 {
-        const u32 num_bits =
-            is_10_bit ? (comp == 3 ? 2 : 10)
-                      : AmdGpu::NumBitsPerElement(data_format) / AmdGpu::NumComponents(data_format);
-        U32 encoded =
+        const u32 num_bits = is_10_bit && comp == 3 ? 2 : component_bits;
+        const U32 encoded =
             EncodeComponent(ir, F32{ir.CompositeExtract(value, comp)}, num_format, num_bits);
-        if (is_signed && num_bits != 32) {
-            // Unsigned values have to be in the range of the signed host format too.
-            encoded = ir.BitFieldExtract(encoded, ir.Imm32(0U), ir.Imm32(num_bits), true);
+        if (is_host_norm) {
+            const u32 max = (1U << num_bits) - 1;
+            return num_format == AmdGpu::NumberFormat::Unorm
+                       ? ir.FPDiv(ir.ConvertUToF(32, 32, encoded), ir.Imm32(float(max)))
+                       : ir.FPDiv(ir.ConvertSToF(32, 32, encoded), ir.Imm32(float(max >> 1)));
         }
-        return ir.BitCast<F32>(encoded);
+        if (num_bits == 32) {
+            return ir.BitCast<F32>(encoded);
+        }
+        return ir.BitCast<F32>(ir.BitFieldExtract(encoded, ir.Imm32(0U), ir.Imm32(num_bits),
+                                                  host_num_format == AmdGpu::NumberFormat::Sint));
     };
     return ir.CompositeConstruct(encode(0), encode(1), encode(2), encode(3));
 }

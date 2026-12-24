@@ -768,6 +768,12 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
         return false;
     }
 
+    // Signed 2_10_10_10 images are unsigned on the host, the clear vector is not in their format
+    if (image1.info.pixel_format == vk::Format::eA2B10G10R10UintPack32 &&
+        buf1.GetNumberFmt() != AmdGpu::NumberFormat::Uint) {
+        return false;
+    }
+
     // Perform image clear
     const float* values = reinterpret_cast<float*>(buf0.base_address);
     const vk::ClearValue clear = {

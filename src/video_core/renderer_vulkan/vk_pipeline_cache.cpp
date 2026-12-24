@@ -261,8 +261,8 @@ const Shader::RuntimeInfo& PipelineCache::BuildRuntimeInfo(HwStage stage, SwStag
                 .num_class = u16(AmdGpu::GetNumberClass(num_format)),
                 .num_conversion = u16(col_buf.GetNumberConversion()),
                 .export_format = u16(regs.color_export_format.GetFormat(i)),
-                .blend_self_scale =
-                    !col_buf.info.blend_bypass && regs.blend_control[i].NeedsSelfScale(),
+                .blend_self_scale = !AmdGpu::IsInteger(num_format) && !col_buf.info.blend_bypass &&
+                                    regs.blend_control[i].NeedsSelfScale(),
                 .needs_unorm_fixup = needs_unorm_fixup,
             };
         }
@@ -501,8 +501,9 @@ bool PipelineCache::RefreshGraphicsKey() {
         key.color_buffers[cb] = ColorBuffer{
             .data_format = u16(col_buf.GetDataFmt()),
             .num_format = u16(col_buf.GetNumberFmt()),
-            .blend_self_scale =
-                !col_buf.info.blend_bypass && regs.blend_control[cb].NeedsSelfScale(),
+            .blend_self_scale = !AmdGpu::IsInteger(col_buf.GetNumberFmt()) &&
+                                !col_buf.info.blend_bypass &&
+                                regs.blend_control[cb].NeedsSelfScale(),
         };
     }
 
@@ -527,7 +528,8 @@ bool PipelineCache::RefreshGraphicsKey() {
         }
 
         // Fill color blending information
-        if (regs.blend_control[cb].enable && !col_buf.info.blend_bypass) {
+        if (regs.blend_control[cb].enable && !col_buf.info.blend_bypass &&
+            !AmdGpu::IsInteger(col_buf.GetNumberFmt())) {
             key.blend_controls[cb] = regs.blend_control[cb];
         }
 

@@ -838,7 +838,7 @@ vk::ClearValue ColorBufferClearValue(const AmdGpu::ColorBuffer& color_buffer) {
     const auto format = AmdGpu::DataFormat(color_buffer.info.format);
     // The clear words are in memory layout, so only the host channel order applies.
     const auto comp_swizzle = AmdGpu::RemapStoreSwizzle(format, AmdGpu::IdentityMapping);
-    const auto number_type = color_buffer.GetFixedNumberFormat();
+    const auto number_type = color_buffer.GetNumberFmt();
 
     const auto& c0 = color_buffer.clear_word0;
     const auto& c1 = color_buffer.clear_word1;
