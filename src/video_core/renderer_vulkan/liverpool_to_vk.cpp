@@ -724,6 +724,8 @@ static constexpr std::array formats{
     // 5_5_5_1
     CreateSurfaceFormatInfo(AmdGpu::DataFormat::Format5_5_5_1, AmdGpu::NumberFormat::Unorm,
                             vk::Format::eR5G5B5A1UnormPack16),
+    CreateSurfaceFormatInfo(AmdGpu::DataFormat::Format5_5_5_1, AmdGpu::NumberFormat::Uint,
+                            vk::Format::eR5G5B5A1UnormPack16),
     // 4_4_4_4
     CreateSurfaceFormatInfo(AmdGpu::DataFormat::Format4_4_4_4, AmdGpu::NumberFormat::Unorm,
                             vk::Format::eB4G4R4A4UnormPack16),
