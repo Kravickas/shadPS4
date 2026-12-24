@@ -330,6 +330,12 @@ constexpr bool IsInteger(const NumberFormat nfmt) {
     return nfmt == NumberFormat::Sint || nfmt == NumberFormat::Uint;
 }
 
+/// Returns true when the shader gets the integers as they are. When they are converted to float,
+/// SEL_1 is 1.0 like for the other float formats.
+constexpr bool IsInteger(const NumberFormat nfmt, const NumberConversion num_conversion) {
+    return IsInteger(nfmt) && num_conversion == NumberConversion::None;
+}
+
 constexpr bool IsBlockCoded(DataFormat format) {
     return format >= DataFormat::FormatBc1 && format <= DataFormat::FormatBc7;
 }

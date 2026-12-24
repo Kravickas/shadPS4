@@ -1242,7 +1242,8 @@ void Translator::EmitFetch(const GcnInst& inst) {
             }
             continue;
         }
-        const bool is_integer = AmdGpu::IsInteger(buffer.GetNumberFmt());
+        const bool is_integer =
+            AmdGpu::IsInteger(buffer.GetNumberFmt(), buffer.GetNumberConversion());
         const auto values =
             buffer.IsVertexUnpacked()
                 ? IR::UnpackFormat32(ir, buffer.GetDataFmt(), buffer.GetNumberFmt(),
