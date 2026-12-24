@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <bitset>
+
 #include "common/small_vector.h"
 #include "common/types.h"
 #include "shader_recompiler/info.h"
@@ -40,6 +42,15 @@ struct VertexAttribute {
         if (data_format) {
             buffer.data_format = data_format;
             buffer.num_format = num_format;
+            // Table 8.4 Buffer Instructions [Sea Islands Series Instruction Set Architecture]
+            // Typed loads use identity DST_SEL: X000, XY00, XYZ0 or XYZW.
+            const auto format = AmdGpu::DataFormat(data_format);
+            const auto dst_sel =
+                AmdGpu::CompSwapMapping(AmdGpu::CompSwap::Standard, AmdGpu::NumComponents(format));
+            buffer.dst_sel_x = u32(dst_sel.r);
+            buffer.dst_sel_y = u32(dst_sel.g);
+            buffer.dst_sel_z = u32(dst_sel.b);
+            buffer.dst_sel_w = u32(dst_sel.a);
         }
         return buffer;
     }
@@ -50,12 +61,13 @@ struct VertexAttribute {
 struct FetchShaderData {
     u32 size = 0;
     SmallVector<VertexAttribute, 8> attributes;
+    std::bitset<256> one_vgprs;   ///< VGPRs set to 1.0 by the fetch shader
     s8 vertex_offset_sgpr = -1;   ///< SGPR of vertex offset from VADDR
     s8 instance_offset_sgpr = -1; ///< SGPR of instance offset from VADDR
 
     bool operator==(const FetchShaderData& other) const {
         return attributes == other.attributes && vertex_offset_sgpr == other.vertex_offset_sgpr &&
-               instance_offset_sgpr == other.instance_offset_sgpr;
+               instance_offset_sgpr == other.instance_offset_sgpr && one_vgprs == other.one_vgprs;
     }
 
     bool Empty() const {

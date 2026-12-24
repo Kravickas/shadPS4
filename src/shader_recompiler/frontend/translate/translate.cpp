@@ -1246,6 +1246,11 @@ void Translator::EmitFetch(const GcnInst& inst) {
             ir.SetVectorReg(dst_reg++, IR::F32{ir.CompositeExtract(swizzled, i)});
         }
     }
+    for (u32 vgpr = 0; vgpr < fetch_data.one_vgprs.size(); ++vgpr) {
+        if (fetch_data.one_vgprs[vgpr]) {
+            ir.SetVectorReg(IR::VectorReg(vgpr), ir.Imm32(1.f));
+        }
+    }
 }
 
 void Translator::LogMissingOpcode(const GcnInst& inst) {

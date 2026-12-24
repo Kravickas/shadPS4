@@ -46,6 +46,7 @@ bool ParseFetchShader(const Shader::Info& info, FetchShaderData& out_fetch_data)
     }
 
     out_fetch_data.attributes.clear();
+    out_fetch_data.one_vgprs.reset();
 
     struct VsharpLoad {
         u32 dword_offset{};
@@ -106,6 +107,9 @@ bool ParseFetchShader(const Shader::Info& info, FetchShaderData& out_fetch_data)
                                        std::to_underlying(OpcodeMTBUF::TBUFFER_LOAD_FORMAT_X)) +
                                       1;
             }
+            for (u32 i = 0; i < attrib.num_elements; ++i) {
+                out_fetch_data.one_vgprs.reset(attrib.dest_vgpr + i);
+            }
             attrib.sgpr_base = loads[srsrc].base_sgpr;
             attrib.dword_offset = loads[srsrc].dword_offset;
             attrib.inst_offset = word0 & 0xfff;
@@ -125,7 +129,7 @@ bool ParseFetchShader(const Shader::Info& info, FetchShaderData& out_fetch_data)
             const u32 src0 = word0 & 0x1ff;
             const u32 vdst = (word0 >> 17) & 0xff;
             ASSERT(opcode == OpcodeVOP1::V_MOV_B32 && src0 == 242);
-            LOG_WARNING(Render_Recompiler, "Fetch shader has V{} = 1.0 which is ignored", vdst);
+            out_fetch_data.one_vgprs.set(vdst);
         } else {
             UNREACHABLE_MSG("Unexpected instruction encoding in fetch shader {}", u32(encoding));
         }

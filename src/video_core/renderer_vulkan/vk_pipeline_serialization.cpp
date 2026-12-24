@@ -12,8 +12,8 @@
 
 namespace Serialization {
 /* You should increment versions below once corresponding serialization scheme is changed. */
-static constexpr u32 ShaderBinaryVersion = 13u;
-static constexpr u32 ShaderMetaVersion = 8u;
+static constexpr u32 ShaderBinaryVersion = 14u;
+static constexpr u32 ShaderMetaVersion = 9u;
 static constexpr u32 PipelineKeyVersion = 5u;
 } // namespace Serialization
 
@@ -404,11 +404,12 @@ bool Info::Deserialize(Serialization::Archive& ar) {
 
 void Gcn::FetchShaderData::Serialize(Serialization::Archive& ar) const {
     Serialization::Writer fetch{ar};
-    ar.Grow(6 + attributes.size() * sizeof(VertexAttribute));
+    ar.Grow(6 + sizeof(one_vgprs) + attributes.size() * sizeof(VertexAttribute));
 
     fetch.Write(size);
     fetch.Write(vertex_offset_sgpr);
     fetch.Write(instance_offset_sgpr);
+    fetch.Write(one_vgprs);
     fetch.Write(attributes);
 }
 
@@ -418,6 +419,7 @@ bool Gcn::FetchShaderData::Deserialize(Serialization::Archive& ar) {
     fetch.Read(size);
     fetch.Read(vertex_offset_sgpr);
     fetch.Read(instance_offset_sgpr);
+    fetch.Read(one_vgprs);
     fetch.Read(attributes);
 
     return true;
