@@ -358,7 +358,10 @@ void EmitContext::DefineInputs() {
         for (u32 semantic = 0; semantic < fetch_shader.attributes.size(); ++semantic) {
             const auto& attrib = fetch_shader.attributes[semantic];
             const auto sharp = attrib.GetSharp(info);
-            const auto num_class = AmdGpu::GetNumberClass(sharp.GetNumberFmt());
+            if (sharp.GetDataFmt() == AmdGpu::DataFormat::FormatInvalid) {
+                continue;
+            }
+            const auto num_class = AmdGpu::GetNumberClass(sharp.GetVertexNumberFmt());
             const Id type{GetAttributeType(*this, num_class)[4]};
             Id id{DefineInput(type, semantic)};
             if (attrib.GetStepRate() != Gcn::VertexAttribute::InstanceIdType::None) {
@@ -1153,8 +1156,10 @@ Id EmitContext::DefineFloat32ToUfloatM5(u32 mantissa_bits, const std::string_vie
     AddLabel();
 
     const auto raw_value{OpBitcast(U32[1], value)};
-    const auto exponent{
-        OpBitcast(S32[1], OpBitFieldSExtract(U32[1], raw_value, ConstU32(23U), ConstU32(8U)))};
+    const auto exponent{OpISub(
+        S32[1],
+        OpBitcast(S32[1], OpBitFieldUExtract(U32[1], raw_value, ConstU32(23U), ConstU32(8U))),
+        ConstS32(127))};
     const auto sign{OpBitFieldUExtract(U32[1], raw_value, ConstU32(31U), ConstU32(1U))};
 
     const auto is_zero{OpLogicalOr(U1[1], OpIEqual(U1[1], raw_value, ConstU32(0U)),
@@ -1163,40 +1168,23 @@ Id EmitContext::DefineFloat32ToUfloatM5(u32 mantissa_bits, const std::string_vie
     const auto is_inf{OpIsInf(U1[1], value)};
     const auto is_denorm{OpSLessThanEqual(U1[1], exponent, ConstS32(-15))};
 
-    const auto denorm_mantissa{OpConvertFToU(
-        U32[1],
-        OpRoundEven(F32[1], OpFMul(F32[1], value,
-                                   ConstF32(static_cast<float>(1 << (mantissa_bits + 14))))))};
-    const auto denorm_overflow{
-        OpINotEqual(U1[1], OpShiftRightLogical(U32[1], denorm_mantissa, ConstU32(mantissa_bits)),
-                    ConstU32(0U))};
-    const auto denorm{
-        OpSelect(U32[1], denorm_overflow, ConstU32(1U << mantissa_bits), denorm_mantissa)};
+    const auto is_overflow{OpSGreaterThan(U1[1], exponent, ConstS32(15))};
 
-    const auto norm_mantissa{OpConvertFToU(
-        U32[1],
-        OpRoundEven(F32[1],
-                    OpLdexp(F32[1], value,
-                            OpISub(S32[1], ConstS32(static_cast<int>(mantissa_bits)), exponent))))};
-    const auto norm_overflow{
-        OpUGreaterThanEqual(U1[1], norm_mantissa, ConstU32(2U << mantissa_bits))};
-    const auto norm_final_mantissa{OpBitwiseAnd(
-        U32[1],
-        OpSelect(U32[1], norm_overflow, OpShiftRightLogical(U32[1], norm_mantissa, ConstU32(1U)),
-                 norm_mantissa),
-        ConstU32((1U << mantissa_bits) - 1))};
-    const auto norm_final_exponent{OpBitcast(
-        U32[1],
-        OpIAdd(S32[1],
-               OpSelect(S32[1], norm_overflow, OpIAdd(S32[1], exponent, ConstS32(1)), exponent),
-               ConstS32(15)))};
-    const auto norm{OpBitFieldInsert(U32[1], norm_final_mantissa, norm_final_exponent,
-                                     ConstU32(mantissa_bits), ConstU32(5U))};
+    // The hardware rounds towards zero.
+    const auto denorm{OpConvertFToU(
+        U32[1], OpFMul(F32[1], value, ConstF32(static_cast<float>(1 << (mantissa_bits + 14)))))};
+    const auto norm_mantissa{OpBitFieldUExtract(U32[1], raw_value, ConstU32(23U - mantissa_bits),
+                                                ConstU32(mantissa_bits))};
+    const auto norm_exponent{OpBitcast(U32[1], OpIAdd(S32[1], exponent, ConstS32(15)))};
+    const auto norm{OpBitFieldInsert(U32[1], norm_mantissa, norm_exponent, ConstU32(mantissa_bits),
+                                     ConstU32(5U))};
+    const auto finite{OpSelect(U32[1], is_overflow, ConstU32((31U << mantissa_bits) - 1U),
+                               OpSelect(U32[1], is_denorm, denorm, norm))};
 
-    const auto result{OpSelect(U32[1], is_zero, ConstU32(0U),
-                               OpSelect(U32[1], is_nan, ConstU32(31u << mantissa_bits | 1U),
-                                        OpSelect(U32[1], is_inf, ConstU32(31U << mantissa_bits),
-                                                 OpSelect(U32[1], is_denorm, denorm, norm))))};
+    const auto result{
+        OpSelect(U32[1], is_zero, ConstU32(0U),
+                 OpSelect(U32[1], is_nan, ConstU32(31u << mantissa_bits | 1U),
+                          OpSelect(U32[1], is_inf, ConstU32(31U << mantissa_bits), finite)))};
 
     OpReturnValue(result);
     OpFunctionEnd();

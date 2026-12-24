@@ -62,12 +62,11 @@ static IR::Value LoadBufferFormat(IR::IREmitter& ir, const IR::Value handle, con
                                     IR::U32{ir.LoadBufferU32(1, handle, address, info)});
         break;
     case AmdGpu::DataFormat::Format10_11_11:
-        interpreted = ir.Unpack10_11_11(format_info.num_format,
-                                        IR::U32{ir.LoadBufferU32(1, handle, address, info)});
-        break;
+    case AmdGpu::DataFormat::Format11_11_10:
+    case AmdGpu::DataFormat::Format10_10_10_2:
     case AmdGpu::DataFormat::Format2_10_10_10:
-        interpreted = ir.Unpack2_10_10_10(format_info.num_format,
-                                          IR::U32{ir.LoadBufferU32(1, handle, address, info)});
+        interpreted = UnpackFormat32(ir, format_info.data_format, format_info.num_format,
+                                     IR::U32{ir.LoadBufferU32(1, handle, address, info)});
         break;
     case AmdGpu::DataFormat::Format16_16_16_16: {
         const auto raw = ir.LoadBufferU32(2, handle, address, info);
@@ -157,13 +156,12 @@ static void StoreBufferFormat(IR::IREmitter& ir, const IR::Value handle, const I
         ir.StoreBufferU32(1, handle, address, packed, info);
         break;
     }
-    case AmdGpu::DataFormat::Format10_11_11: {
-        const auto packed = ir.Pack10_11_11(format_info.num_format, real_value);
-        ir.StoreBufferU32(1, handle, address, packed, info);
-        break;
-    }
+    case AmdGpu::DataFormat::Format10_11_11:
+    case AmdGpu::DataFormat::Format11_11_10:
+    case AmdGpu::DataFormat::Format10_10_10_2:
     case AmdGpu::DataFormat::Format2_10_10_10: {
-        const auto packed = ir.Pack2_10_10_10(format_info.num_format, real_value);
+        const auto packed =
+            PackFormat32(ir, format_info.data_format, format_info.num_format, real_value);
         ir.StoreBufferU32(1, handle, address, packed, info);
         break;
     }
@@ -200,23 +198,19 @@ static void LowerBufferFormatInst(IR::Block& block, IR::Inst& inst, Info& info) 
     const auto buffer{desc.GetSharp(info)};
 
     const auto is_inst_typed = flags.inst_data_fmt != AmdGpu::DataFormat::FormatInvalid;
-    const auto data_format =
-        is_inst_typed ? AmdGpu::RemapDataFormat(flags.inst_data_fmt.Value()) : buffer.GetDataFmt();
+    const auto data_format = is_inst_typed ? flags.inst_data_fmt.Value() : buffer.GetDataFmt();
     const auto format_info = FormatInfo{
         .data_format = data_format,
         .num_format = is_inst_typed
                           ? AmdGpu::RemapNumberFormat(flags.inst_num_fmt.Value(), data_format)
                           : buffer.GetNumberFmt(),
-        // Typed instructions keep the components in order, only the host channel order applies.
-        .load_swizzle = is_inst_typed ? AmdGpu::RemapLoadSwizzle(flags.inst_data_fmt.Value(),
-                                                                 AmdGpu::IdentityMapping)
-                                      : buffer.LoadSwizzle(),
-        .store_swizzle = is_inst_typed ? AmdGpu::RemapStoreSwizzle(flags.inst_data_fmt.Value(),
-                                                                   AmdGpu::IdentityMapping)
-                                       : buffer.StoreSwizzle(flags.format_x_op),
-        .num_conversion = is_inst_typed ? AmdGpu::MapNumberConversion(flags.inst_num_fmt.Value(),
-                                                                      flags.inst_data_fmt.Value())
-                                        : buffer.GetNumberConversion(),
+        // Typed instructions keep the components in order.
+        .load_swizzle = is_inst_typed ? AmdGpu::IdentityMapping : buffer.LoadSwizzle(),
+        .store_swizzle =
+            is_inst_typed ? AmdGpu::IdentityMapping : buffer.StoreSwizzle(flags.format_x_op),
+        .num_conversion = is_inst_typed
+                              ? AmdGpu::MapNumberConversion(flags.inst_num_fmt.Value(), data_format)
+                              : buffer.GetNumberConversion(),
         .num_components = AmdGpu::NumComponents(data_format),
     };
 

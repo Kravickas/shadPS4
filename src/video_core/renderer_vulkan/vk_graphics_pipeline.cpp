@@ -441,12 +441,15 @@ void GraphicsPipeline::GetVertexInputs(
         const auto& attrib = fetch_shader.attributes[semantic];
         const auto step_rate = attrib.GetStepRate();
         const auto buffer = attrib.GetSharp(vs_info);
-        attributes.push_back(Attribute{
-            .location = semantic,
-            .binding = semantic,
-            .format = LiverpoolToVK::SurfaceFormat(buffer.GetDataFmt(), buffer.GetNumberFmt()),
-            .offset = 0,
-        });
+        if (buffer.GetDataFmt() != AmdGpu::DataFormat::FormatInvalid) {
+            attributes.push_back(Attribute{
+                .location = semantic,
+                .binding = semantic,
+                .format = LiverpoolToVK::SurfaceFormat(buffer.GetVertexDataFmt(),
+                                                       buffer.GetVertexNumberFmt()),
+                .offset = 0,
+            });
+        }
         bindings.push_back(Binding{
             .binding = semantic,
             .stride = buffer.GetStride(),

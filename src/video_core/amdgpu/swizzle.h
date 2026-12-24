@@ -140,7 +140,7 @@ inline std::array<u8, 4> HostChannelOrder(DataFormat format) {
     case DataFormat::Format11_11_10: // Emulated as 10_11_11 with X/Z exchanged
         return {2, 1, 0, 3};
     case DataFormat::Format10_10_10_2: // Emulated as 2_10_10_10 with channels reversed
-    case DataFormat::Format5_5_5_1:    // Emulated as 1_5_5_5 with channels reversed
+    case DataFormat::Format5_5_5_1:    // R5G5B5A1: X is A
         return {3, 2, 1, 0};
     case DataFormat::Format4_4_4_4: // B4G4R4A4: X is A, Y is R, Z is G, W is B
         return {3, 0, 1, 2};

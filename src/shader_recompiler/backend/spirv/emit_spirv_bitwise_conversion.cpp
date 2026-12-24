@@ -233,15 +233,20 @@ Id EmitPackSnorm2_10_10_10(EmitContext& ctx, Id value) {
 Id EmitUnpackSnorm2_10_10_10(EmitContext& ctx, Id value) {
     const auto unpacked{ctx.OpBitcast(ctx.U32[4], EmitUnpackSint2_10_10_10(ctx, value))};
     const auto as_float{ctx.OpConvertSToF(ctx.F32[4], unpacked)};
+    // The 2-bit component is unsigned, so it is converted as unorm.
     const auto snorm_div{ctx.ConstantComposite(ctx.F32[4], ctx.ConstF32(511.f), ctx.ConstF32(511.f),
-                                               ctx.ConstF32(511.f), ctx.ConstF32(1.f))};
-    return ctx.OpFDiv(ctx.F32[4], as_float, snorm_div);
+                                               ctx.ConstF32(511.f), ctx.ConstF32(3.f))};
+    const auto snorm_min{ctx.ConstantComposite(ctx.F32[4], ctx.ConstF32(-1.f), ctx.ConstF32(-1.f),
+                                               ctx.ConstF32(-1.f), ctx.ConstF32(-1.f))};
+    return ctx.OpFMax(ctx.F32[4], ctx.OpFDiv(ctx.F32[4], as_float, snorm_div), snorm_min);
 }
 
 Id EmitPackUint2_10_10_10(EmitContext& ctx, Id value) {
     const auto unpacked{ctx.OpBitcast(ctx.U32[4], value)};
     const auto [x, y, z, w] = ExtractComposite<4>(ctx, ctx.U32, unpacked);
-    return InsertBitFields(ctx, {x, y, z, w}, R(0, 10), R(10, 10), R(20, 10), R(30, 2));
+    // The 2-bit component saturates.
+    const auto w_sat{ctx.OpUMin(ctx.U32[1], w, ctx.ConstU32(3U))};
+    return InsertBitFields(ctx, {x, y, z, w_sat}, R(0, 10), R(10, 10), R(20, 10), R(30, 2));
 }
 
 Id EmitUnpackUint2_10_10_10(EmitContext& ctx, Id value) {
@@ -252,12 +257,15 @@ Id EmitUnpackUint2_10_10_10(EmitContext& ctx, Id value) {
 }
 
 Id EmitPackSint2_10_10_10(EmitContext& ctx, Id value) {
-    return EmitPackUint2_10_10_10(ctx, value);
+    const auto unpacked{ctx.OpBitcast(ctx.U32[4], value)};
+    const auto [x, y, z, w] = ExtractComposite<4>(ctx, ctx.U32, unpacked);
+    return InsertBitFields(ctx, {x, y, z, w}, R(0, 10), R(10, 10), R(20, 10), R(30, 2));
 }
 
 Id EmitUnpackSint2_10_10_10(EmitContext& ctx, Id value) {
-    const auto [x, y, z, w] =
-        ExtractBitFields<true>(ctx, value, R(0, 10), R(10, 10), R(20, 10), R(30, 2));
+    // The 2-bit component has no sign.
+    const auto [x, y, z] = ExtractBitFields<true>(ctx, value, R(0, 10), R(10, 10), R(20, 10));
+    const auto [w] = ExtractBitFields<false>(ctx, value, R(30, 2));
     const auto unpacked{ctx.OpCompositeConstruct(ctx.U32[4], x, y, z, w)};
     return ctx.OpBitcast(ctx.F32[4], unpacked);
 }

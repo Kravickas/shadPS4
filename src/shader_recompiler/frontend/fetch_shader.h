@@ -27,8 +27,8 @@ struct VertexAttribute {
     u8 num_elements;  ///< Number of components to load
     u8 sgpr_base;     ///< SGPR that contains the pointer to the list of vertex V#
     u8 dword_offset;  ///< The dword offset of the V# that describes this attribute.
+    u16 inst_offset;  ///< Instruction offset applied on the formatted buffer loads
     u8 instance_data; ///< Indicates that the buffer will be accessed in instance rate
-    u8 inst_offset;   ///< Instruction offset applied on the formatted buffer loads
     u8 data_format;   ///< Data format override when typed buffer loads are used
     u8 num_format;    ///< Number format override when typed buffer loads are used
 
@@ -38,6 +38,10 @@ struct VertexAttribute {
 
     constexpr AmdGpu::Buffer GetSharp(const Shader::Info& info) const noexcept {
         auto buffer = info.ReadUdReg<AmdGpu::Buffer>(sgpr_base, dword_offset);
+        if (buffer.stride != 0 && inst_offset >= buffer.stride) {
+            // An offset past the record is out of range for every index, the load returns zero.
+            buffer.num_records = 0;
+        }
         buffer.base_address += inst_offset;
         if (data_format) {
             buffer.data_format = data_format;

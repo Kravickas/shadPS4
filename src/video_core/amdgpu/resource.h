@@ -70,13 +70,12 @@ struct Buffer {
 
     CompMapping LoadSwizzle() const {
         const auto dfmt = DataFormat(data_format);
-        return RemapLoadSwizzle(dfmt, DstSelLoad(DstSelect(), NumComponents(dfmt)));
+        return DstSelLoad(DstSelect(), NumComponents(dfmt));
     }
 
     CompMapping StoreSwizzle(bool is_format_x_op = false) const {
         const auto dfmt = DataFormat(data_format);
-        return RemapStoreSwizzle(dfmt,
-                                 DstSelStore(DstSelect(), NumComponents(dfmt), is_format_x_op));
+        return DstSelStore(DstSelect(), NumComponents(dfmt), is_format_x_op);
     }
 
     NumberFormat GetNumberFmt() const noexcept {
@@ -84,7 +83,33 @@ struct Buffer {
     }
 
     DataFormat GetDataFmt() const noexcept {
-        return RemapDataFormat(DataFormat(data_format));
+        return DataFormat(data_format);
+    }
+
+    /// Returns true when there is no host vertex format that reads the same values, so the
+    /// attribute is fetched as a raw dword and unpacked in the shader. The host has no 11_11_10 and
+    /// 10_10_10_2 and the 2-bit component of its signed 2_10_10_10 formats is signed, which it is
+    /// not here.
+    bool IsVertexUnpacked() const noexcept {
+        switch (GetDataFmt()) {
+        case DataFormat::Format11_11_10:
+        case DataFormat::Format10_10_10_2:
+            return true;
+        case DataFormat::Format2_10_10_10: {
+            const auto nfmt = GetNumberFmt();
+            return nfmt == NumberFormat::Snorm || nfmt == NumberFormat::Sint;
+        }
+        default:
+            return false;
+        }
+    }
+
+    DataFormat GetVertexDataFmt() const noexcept {
+        return IsVertexUnpacked() ? DataFormat::Format32 : GetDataFmt();
+    }
+
+    NumberFormat GetVertexNumberFmt() const noexcept {
+        return IsVertexUnpacked() ? NumberFormat::Uint : GetNumberFmt();
     }
 
     NumberConversion GetNumberConversion() const noexcept {

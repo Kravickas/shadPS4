@@ -72,6 +72,8 @@ u32 BufferAddressShift(const IR::Inst& inst, AmdGpu::DataFormat data_format) {
         case AmdGpu::DataFormat::Format8_8_8_8:
         case AmdGpu::DataFormat::Format16_16:
         case AmdGpu::DataFormat::Format10_11_11:
+        case AmdGpu::DataFormat::Format11_11_10:
+        case AmdGpu::DataFormat::Format10_10_10_2:
         case AmdGpu::DataFormat::Format2_10_10_10:
         case AmdGpu::DataFormat::Format16_16_16_16:
         case AmdGpu::DataFormat::Format32:
@@ -565,9 +567,7 @@ IR::U32 CalculateBufferAddress(IR::IREmitter& ir, const IR::Inst& inst, const In
     const auto inst_info = inst.Flags<IR::BufferInstInfo>();
     const u32 inst_offset = inst_info.inst_offset.Value();
     const auto is_inst_typed = inst_info.inst_data_fmt != AmdGpu::DataFormat::FormatInvalid;
-    const auto data_format = is_inst_typed
-                                 ? AmdGpu::RemapDataFormat(inst_info.inst_data_fmt.Value())
-                                 : buffer.GetDataFmt();
+    const auto data_format = is_inst_typed ? inst_info.inst_data_fmt.Value() : buffer.GetDataFmt();
     const u32 shift = BufferAddressShift(inst, data_format);
     const u32 mask = (1 << shift) - 1;
     const IR::U32 soffset = IR::GetBufferSOffsetArg(&inst);

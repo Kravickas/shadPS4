@@ -146,7 +146,7 @@ constexpr std::array<s32, NUM_ENTRIES> NUM_COMPONENTS = {
     0, // 31
     3, // 32 FormatGB_GR
     3, // 33 FormatBG_RG
-    4, // 34 Format5_9_9_9
+    3, // 34 Format5_9_9_9
     4, // 35 FormatBc1
     4, // 36 FormatBc2
     4, // 37 FormatBc3

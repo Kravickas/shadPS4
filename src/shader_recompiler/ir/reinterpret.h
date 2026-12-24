@@ -26,6 +26,65 @@ inline Value ApplySwizzle(IREmitter& ir, const Value& vector, const AmdGpu::Comp
     return swizzled;
 }
 
+/// Rotates a 32-bit value left by a constant amount.
+inline U32 RotateLeft(IREmitter& ir, const U32& value, u32 amount) {
+    return ir.BitwiseOr(U32{ir.ShiftLeftLogical(value, ir.Imm32(amount))},
+                        U32{ir.ShiftRightLogical(value, ir.Imm32(32 - amount))});
+}
+
+/// Unpacks a packed 32-bit buffer format to a vec4, with zero in the missing components.
+/// 11_11_10 and 10_10_10_2 hold the same fields as 10_11_11 and 2_10_10_10, but with the narrow
+/// one in the low bits as X, so they are rotated to have it on the top.
+inline Value UnpackFormat32(IREmitter& ir, AmdGpu::DataFormat data_format,
+                            AmdGpu::NumberFormat num_format, const U32& value) {
+    switch (data_format) {
+    case AmdGpu::DataFormat::Format10_11_11: {
+        const Value xyz = ir.Unpack10_11_11(num_format, value);
+        return ir.CompositeConstruct(ir.CompositeExtract(xyz, 0), ir.CompositeExtract(xyz, 1),
+                                     ir.CompositeExtract(xyz, 2), ir.Imm32(0.f));
+    }
+    case AmdGpu::DataFormat::Format11_11_10: {
+        const Value yzx = ir.Unpack10_11_11(num_format, RotateLeft(ir, value, 22));
+        return ir.CompositeConstruct(ir.CompositeExtract(yzx, 2), ir.CompositeExtract(yzx, 0),
+                                     ir.CompositeExtract(yzx, 1), ir.Imm32(0.f));
+    }
+    case AmdGpu::DataFormat::Format2_10_10_10:
+        return ir.Unpack2_10_10_10(num_format, value);
+    case AmdGpu::DataFormat::Format10_10_10_2: {
+        const Value yzwx = ir.Unpack2_10_10_10(num_format, RotateLeft(ir, value, 30));
+        return ir.CompositeConstruct(ir.CompositeExtract(yzwx, 3), ir.CompositeExtract(yzwx, 0),
+                                     ir.CompositeExtract(yzwx, 1), ir.CompositeExtract(yzwx, 2));
+    }
+    default:
+        UNREACHABLE_MSG("Unsupported packed data format: {}", data_format);
+    }
+}
+
+/// Packs the components of a packed 32-bit buffer format, the inverse of UnpackFormat32.
+inline U32 PackFormat32(IREmitter& ir, AmdGpu::DataFormat data_format,
+                        AmdGpu::NumberFormat num_format, const Value& value) {
+    switch (data_format) {
+    case AmdGpu::DataFormat::Format10_11_11:
+        return ir.Pack10_11_11(num_format, value);
+    case AmdGpu::DataFormat::Format11_11_10: {
+        const Value yzx =
+            ir.CompositeConstruct(ir.CompositeExtract(value, 1), ir.CompositeExtract(value, 2),
+                                  ir.CompositeExtract(value, 0));
+        return RotateLeft(ir, ir.Pack10_11_11(num_format, yzx), 10);
+    }
+    case AmdGpu::DataFormat::Format2_10_10_10:
+        return ir.Pack2_10_10_10(num_format, value);
+    case AmdGpu::DataFormat::Format10_10_10_2: {
+        const Value yzwx =
+            ir.CompositeConstruct(ir.CompositeExtract(value, 1), ir.CompositeExtract(value, 2),
+                                  ir.CompositeExtract(value, 3), ir.CompositeExtract(value, 0));
+        return RotateLeft(ir, ir.Pack2_10_10_10(num_format, yzwx), 2);
+    }
+    default:
+        UNREACHABLE_MSG("Unsupported packed data format: {}", data_format);
+    }
+}
+
 /// Converts gamma corrected value to linear space
 inline F32 ApplyGammaToLinear(IREmitter& ir, const F32& c) {
     const F32 a =

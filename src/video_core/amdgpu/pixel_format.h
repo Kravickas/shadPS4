@@ -195,8 +195,6 @@ constexpr DataFormat RemapDataFormat(const DataFormat format) {
         return DataFormat::Format10_11_11;
     case DataFormat::Format10_10_10_2:
         return DataFormat::Format2_10_10_10;
-    case DataFormat::Format5_5_5_1:
-        return DataFormat::Format1_5_5_5;
     default:
         return format;
     }

@@ -16,8 +16,8 @@ namespace Shader {
 
 struct VsAttribSpecialization {
     u32 divisor{};
-    AmdGpu::NumberClass num_class{};
     AmdGpu::DataFormat data_format{};
+    AmdGpu::NumberFormat num_format{};
     AmdGpu::CompMapping dst_sel{};
 
     bool operator==(const VsAttribSpecialization&) const = default;
@@ -32,14 +32,12 @@ struct BufferSpecialization {
     u32 index_stride : 2;
     u32 element_size : 2;
     AmdGpu::CompMapping dst_sel{};
-    AmdGpu::NumberConversion num_conversion{};
 
     bool operator==(const BufferSpecialization& other) const {
         return stride == other.stride && is_formatted == other.is_formatted &&
                swizzle_enable == other.swizzle_enable &&
-               (!is_formatted ||
-                (data_format == other.data_format && num_format == other.num_format &&
-                 dst_sel == other.dst_sel && num_conversion == other.num_conversion)) &&
+               (!is_formatted || (data_format == other.data_format &&
+                                  num_format == other.num_format && dst_sel == other.dst_sel)) &&
                (!swizzle_enable ||
                 (index_stride == other.index_stride && element_size == other.element_size));
     }
@@ -110,8 +108,8 @@ struct StageSpecialization {
                                                            ? runtime_info.sw.vs.step_rate_1
                                                            : 1);
                              }
-                             spec.num_class = AmdGpu::GetNumberClass(sharp.GetNumberFmt());
                              spec.data_format = AmdGpu::DataFormat(sharp.data_format);
+                             spec.num_format = AmdGpu::NumberFormat(sharp.num_format);
                              spec.dst_sel = sharp.DstSelect();
                          });
         }
@@ -123,9 +121,8 @@ struct StageSpecialization {
                          spec.swizzle_enable = sharp.swizzle_enable;
                          if (spec.is_formatted) {
                              spec.data_format = sharp.data_format;
-                             spec.num_format = static_cast<u32>(sharp.GetNumberFmt());
+                             spec.num_format = sharp.num_format;
                              spec.dst_sel = sharp.DstSelect();
-                             spec.num_conversion = sharp.GetNumberConversion();
                          }
                          if (spec.swizzle_enable) {
                              spec.index_stride = sharp.index_stride;
@@ -166,14 +163,12 @@ struct StageSpecialization {
         }
     }
 
+    // Loads from a null buffer still go through number conversion and dst_sel, so vertex attributes
+    // and formatted buffers are specialized for null sharps as well.
     void ForEachSharp(auto& spec_list, auto& desc_list, auto&& func) {
         for (const auto& desc : desc_list) {
             auto& spec = spec_list.emplace_back();
-            const auto sharp = desc.GetSharp(*info);
-            if (!sharp) {
-                continue;
-            }
-            func(spec, desc, sharp);
+            func(spec, desc, desc.GetSharp(*info));
         }
     }
 
@@ -181,7 +176,11 @@ struct StageSpecialization {
         for (const auto& desc : desc_list) {
             auto& spec = spec_list.emplace_back();
             const auto sharp = desc.GetSharp(*info);
-            if (!sharp) {
+            bool is_formatted = false;
+            if constexpr (requires { desc.is_formatted; }) {
+                is_formatted = desc.is_formatted;
+            }
+            if (!sharp && !is_formatted) {
                 binding++;
                 continue;
             }

@@ -1235,10 +1235,20 @@ void Translator::EmitFetch(const GcnInst& inst) {
 
         // Read the V# of the attribute to figure out component number and type.
         const auto buffer = attrib.GetSharp(info);
+        if (buffer.GetDataFmt() == AmdGpu::DataFormat::FormatInvalid) {
+            // There is no vertex input for the attribute, the load returns zero.
+            for (u32 i = 0; i < attrib.num_elements; i++) {
+                ir.SetVectorReg(dst_reg++, ir.Imm32(0.f));
+            }
+            continue;
+        }
         const bool is_integer = AmdGpu::IsInteger(buffer.GetNumberFmt());
         const auto values =
-            ir.CompositeConstruct(ir.GetAttribute(attr, 0), ir.GetAttribute(attr, 1),
-                                  ir.GetAttribute(attr, 2), ir.GetAttribute(attr, 3));
+            buffer.IsVertexUnpacked()
+                ? IR::UnpackFormat32(ir, buffer.GetDataFmt(), buffer.GetNumberFmt(),
+                                     ir.BitCast<IR::U32>(IR::F32{ir.GetAttribute(attr, 0)}))
+                : ir.CompositeConstruct(ir.GetAttribute(attr, 0), ir.GetAttribute(attr, 1),
+                                        ir.GetAttribute(attr, 2), ir.GetAttribute(attr, 3));
         const auto converted =
             IR::ApplyReadNumberConversionVec4(ir, values, buffer.GetNumberConversion());
         const auto swizzled = ApplySwizzle(ir, converted, buffer.LoadSwizzle(), is_integer);
