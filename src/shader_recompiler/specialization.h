@@ -33,11 +33,12 @@ struct BufferSpecialization {
     u32 element_size : 2;
     u32 is_invalid_format : 1;
     u32 is_read_only : 1;
+    u32 misalignment : 2;
     AmdGpu::CompMapping dst_sel{};
 
     bool operator==(const BufferSpecialization& other) const {
         return stride == other.stride && is_formatted == other.is_formatted &&
-               swizzle_enable == other.swizzle_enable &&
+               swizzle_enable == other.swizzle_enable && misalignment == other.misalignment &&
                is_invalid_format == other.is_invalid_format && is_read_only == other.is_read_only &&
                (!is_formatted || (data_format == other.data_format &&
                                   num_format == other.num_format && dst_sel == other.dst_sel)) &&
@@ -124,6 +125,7 @@ struct StageSpecialization {
                          spec.is_formatted = desc.is_formatted;
                          spec.swizzle_enable = sharp.swizzle_enable;
                          spec.is_invalid_format = sharp.data_format == 0;
+                         spec.misalignment = sharp.GetMisalignment();
                          spec.is_read_only = desc.is_written && sharp.IsReadOnly();
                          if (spec.is_formatted) {
                              spec.data_format = sharp.data_format;

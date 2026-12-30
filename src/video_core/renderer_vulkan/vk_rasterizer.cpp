@@ -873,15 +873,15 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
                 if (desc.is_formatted) {
                     flags |= VideoCore::ObtainBufferFlags::IsTexelBuffer;
                 }
-                // The low bits of the address go to the shader, a stream buffer copy loses them.
-                const VAddr address = Common::AlignDown<VAddr>(vsharp.base_address, sizeof(u32));
-                const u32 misalignment = vsharp.base_address - address;
+                // The shader adds the low bits of the address.
+                const u32 misalignment = vsharp.GetMisalignment();
+                const VAddr address = vsharp.base_address - misalignment;
                 const u64 bind_size = size + misalignment;
                 const auto [buffer, offset] = buffer_cache.ObtainBuffer(address, bind_size, flags);
                 const u64 offset_aligned = Common::AlignDown(offset, alignment);
-                const u64 adjust = offset - offset_aligned + misalignment;
+                const u64 adjust = offset - offset_aligned;
                 push_data.AddOffset(binding.buffer, adjust);
-                buffer_infos.emplace_back(buffer->Handle(), offset_aligned, size + adjust);
+                buffer_infos.emplace_back(buffer->Handle(), offset_aligned, bind_size + adjust);
                 bound_buffers.emplace_back(buffer, offset, bind_size, src_access);
                 if (desc.is_written) {
                     // Raw storage-buffer writes can also make an aliased cached image stale.

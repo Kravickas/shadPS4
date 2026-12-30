@@ -572,17 +572,18 @@ IR::U32 CalculateBufferAddress(IR::IREmitter& ir, const IR::Inst& inst, const In
     const u32 mask = (1 << shift) - 1;
     const IR::U32 soffset = IR::GetBufferSOffsetArg(&inst);
 
+    // 8.1.6. Alignment [Sea Islands Series Instruction Set Architecture]
+    // The low bits of the byte address are ignored, that includes the ones of the base address.
+    const u32 const_offset = inst_offset + buffer.GetMisalignment();
+
     // If address calculation is of the form "index * const_stride + offset" with offset constant
-    // and both const_stride and offset are divisible with the element size, apply shift directly.
+    // and const_stride is divisible with the element size, apply shift directly.
     if (inst_info.index_enable && !inst_info.voffset_enable && soffset.IsImmediate() &&
         !buffer.swizzle_enable && !buffer.add_tid_enable && (stride & mask) == 0) {
-        const u32 total_offset = soffset.U32() + inst_offset;
-        if ((total_offset & mask) == 0) {
-            // buffer_offset = index * (const_stride >> shift) + (offset >> shift)
-            const IR::U32 index = IR::GetBufferIndexArg(&inst);
-            return ir.IAdd(ir.IMul(index, ir.Imm32(stride >> shift)),
-                           ir.Imm32(total_offset >> shift));
-        }
+        const u32 total_offset = soffset.U32() + const_offset;
+        // buffer_offset = index * (const_stride >> shift) + (offset >> shift)
+        const IR::U32 index = IR::GetBufferIndexArg(&inst);
+        return ir.IAdd(ir.IMul(index, ir.Imm32(stride >> shift)), ir.Imm32(total_offset >> shift));
     }
 
     // index = (inst_idxen ? vgpr_index : 0) + (const_add_tid_enable ? thread_id[5:0] : 0)
@@ -600,7 +601,14 @@ IR::U32 CalculateBufferAddress(IR::IREmitter& ir, const IR::Inst& inst, const In
     // offset = (inst_offen ? vgpr_offset : 0) + inst_offset
     IR::U32 offset = ir.Imm32(inst_offset);
     offset = ir.IAdd(offset, soffset);
-    if (inst_info.voffset_enable) {
+    // Measured on PS4: single dword loads align the VGPR offset on its own, all other dword and
+    // larger accesses align the sum. This only differs when the rest of the address is unaligned.
+    const bool is_rest_aligned = soffset.IsImmediate() && (stride & mask) == 0 &&
+                                 ((soffset.U32() + const_offset) & mask) == 0;
+    const bool is_voffset_separate = inst.GetOpcode() == IR::Opcode::LoadBufferU32 &&
+                                     inst_info.voffset_enable && !buffer.swizzle_enable &&
+                                     !is_rest_aligned;
+    if (inst_info.voffset_enable && !is_voffset_separate) {
         const IR::U32 voffset = IR::GetBufferVOffsetArg(&inst);
         offset = ir.IAdd(offset, voffset);
     }
@@ -630,6 +638,13 @@ IR::U32 CalculateBufferAddress(IR::IREmitter& ir, const IR::Inst& inst, const In
         // buffer_offset = index * const_stride + offset
         buffer_offset = ir.IAdd(ir.IMul(index, const_stride), offset);
     }
+    if (const u32 misalignment = buffer.GetMisalignment(); misalignment != 0) {
+        buffer_offset = ir.IAdd(buffer_offset, ir.Imm32(misalignment));
+    }
+    if (is_voffset_separate) {
+        const IR::U32 voffset = IR::GetBufferVOffsetArg(&inst);
+        buffer_offset = ir.IAdd(ir.BitwiseAnd(buffer_offset, ir.Imm32(~mask)), voffset);
+    }
     if (shift != 0) {
         buffer_offset = ir.ShiftRightLogical(buffer_offset, ir.Imm32(shift));
     }
@@ -645,9 +660,11 @@ bool RemoveBufferAccess(IR::Inst& inst, const AmdGpu::Buffer& buffer) {
     const auto inst_info = inst.Flags<IR::BufferInstInfo>();
     // A V# with the invalid format can only be accessed with a format from the instruction.
     const bool is_invalid_format = buffer.data_format == 0;
-    const bool is_load_removed =
-        is_invalid_format ||
-        (inst_info.index_enable && buffer.IsOffsetPastStride(inst_info.inst_offset));
+    // 8.1.5.3 Range Checking [Sea Islands Series Instruction Set Architecture]
+    // Out of range writes and atomics are dropped, reads and atomics return zero.
+    const bool is_out_of_range =
+        inst_info.index_enable && buffer.IsOffsetPastStride(inst_info.inst_offset);
+    const bool is_load_removed = is_invalid_format || is_out_of_range;
 
     IR::IREmitter ir{*inst.GetParent(), IR::Block::InstructionList::s_iterator_to(inst)};
     const IR::U32 zero = ir.Imm32(0U);
@@ -682,12 +699,27 @@ bool RemoveBufferAccess(IR::Inst& inst, const AmdGpu::Buffer& buffer) {
     case IR::Opcode::StoreBufferU32x2:
     case IR::Opcode::StoreBufferU32x3:
     case IR::Opcode::StoreBufferU32x4:
-        return remove_store(is_invalid_format || buffer.IsReadOnly());
+        return remove_store(is_invalid_format || is_out_of_range || buffer.IsReadOnly());
     case IR::Opcode::StoreBufferFormatF32:
-        return remove_store(buffer.IsReadOnly());
+        return remove_store(is_out_of_range || buffer.IsReadOnly());
     default:
-        return false;
+        break;
     }
+    if (IsBufferAtomic(inst) && (is_load_removed || buffer.IsReadOnly())) {
+        switch (inst.Type()) {
+        case IR::Type::U64:
+            inst.ReplaceUsesWithAndRemove(ir.Imm64(u64{0}));
+            break;
+        case IR::Type::F32:
+            inst.ReplaceUsesWithAndRemove(ir.Imm32(0.0f));
+            break;
+        default:
+            inst.ReplaceUsesWithAndRemove(zero);
+            break;
+        }
+        return true;
+    }
+    return false;
 }
 
 void PatchBufferArgs(IR::Inst& inst, Info& info) {

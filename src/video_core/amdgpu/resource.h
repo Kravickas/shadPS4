@@ -91,6 +91,11 @@ struct Buffer {
         return (mtype & 4) != 0;
     }
 
+    /// Returns the offset of the base address in its dword. Buffers are bound at the dword.
+    u32 GetMisalignment() const noexcept {
+        return num_records != 0 ? base_address % sizeof(u32) : 0;
+    }
+
     /// Returns true when an instruction offset is out of range for every index.
     bool IsOffsetPastStride(u32 offset) const noexcept {
         return stride != 0 && offset >= stride;
