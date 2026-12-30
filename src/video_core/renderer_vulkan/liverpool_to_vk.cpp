@@ -7,6 +7,7 @@
 #include "video_core/amdgpu/swizzle.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 
+#include <algorithm>
 #include <magic_enum/magic_enum.hpp>
 
 #define INVALID_NUMBER_FORMAT_COMBO                                                                \
@@ -832,6 +833,18 @@ vk::Format DepthFormat(DepthBuffer::ZFormat z_format, DepthBuffer::StencilFormat
     return format->vk_format;
 }
 
+/// Sign extends the low num_bits bits of a clear word field.
+static constexpr s32 SignExtend(u32 value, u32 num_bits) {
+    const u32 shift = 32 - num_bits;
+    return static_cast<s32>(value << shift) >> shift;
+}
+
+/// Converts a signed normalized clear word field. The most negative code also maps to -1.0.
+static float SnormField(u32 value, u32 num_bits) {
+    const float max_value = static_cast<float>((1u << (num_bits - 1)) - 1);
+    return std::max(static_cast<float>(SignExtend(value, num_bits)) / max_value, -1.0f);
+}
+
 vk::ClearValue ColorBufferClearValue(const AmdGpu::ColorBuffer& color_buffer) {
     const auto format = AmdGpu::DataFormat(color_buffer.info.format);
     // The clear words are in memory layout, so only the host channel order applies.
@@ -991,13 +1004,18 @@ vk::ClearValue ColorBufferClearValue(const AmdGpu::ColorBuffer& color_buffer) {
             break;
         case AmdGpu::NumberFormat::Snorm:
         case AmdGpu::NumberFormat::SnormNz:
-            color.float32[0] = NumberUtils::S2ToSnorm(c0 & 0x3);
-            color.float32[1] = NumberUtils::S10ToSnorm((c0 >> 2) & 0x3ff);
-            color.float32[2] = NumberUtils::S10ToSnorm((c0 >> 12) & 0x3ff);
-            color.float32[3] = NumberUtils::S2ToSnorm(c0 >> 22);
+            color.float32[0] = SnormField(c0, 2);
+            color.float32[1] = SnormField(c0 >> 2, 10);
+            color.float32[2] = SnormField(c0 >> 12, 10);
+            color.float32[3] = SnormField(c0 >> 22, 10);
+            break;
+        case AmdGpu::NumberFormat::Sint:
+            color.int32[0] = SignExtend(c0, 2);
+            color.int32[1] = SignExtend(c0 >> 2, 10);
+            color.int32[2] = SignExtend(c0 >> 12, 10);
+            color.int32[3] = SignExtend(c0 >> 22, 10);
             break;
         case AmdGpu::NumberFormat::Uint:
-        case AmdGpu::NumberFormat::Sint:
             color.uint32[0] = c0 & 0x3;
             color.uint32[1] = (c0 >> 2) & 0x3ff;
             color.uint32[2] = (c0 >> 12) & 0x3ff;
@@ -1018,13 +1036,18 @@ vk::ClearValue ColorBufferClearValue(const AmdGpu::ColorBuffer& color_buffer) {
             break;
         case AmdGpu::NumberFormat::Snorm:
         case AmdGpu::NumberFormat::SnormNz:
-            color.float32[0] = NumberUtils::S10ToSnorm(c0 & 0x3ff);
-            color.float32[1] = NumberUtils::S10ToSnorm((c0 >> 10) & 0x3ff);
-            color.float32[2] = NumberUtils::S10ToSnorm((c0 >> 20) & 0x3ff);
-            color.float32[3] = NumberUtils::S2ToSnorm(c0 >> 30);
+            color.float32[0] = SnormField(c0, 10);
+            color.float32[1] = SnormField(c0 >> 10, 10);
+            color.float32[2] = SnormField(c0 >> 20, 10);
+            color.float32[3] = SnormField(c0 >> 30, 2);
+            break;
+        case AmdGpu::NumberFormat::Sint:
+            color.int32[0] = SignExtend(c0, 10);
+            color.int32[1] = SignExtend(c0 >> 10, 10);
+            color.int32[2] = SignExtend(c0 >> 20, 10);
+            color.int32[3] = SignExtend(c0 >> 30, 2);
             break;
         case AmdGpu::NumberFormat::Uint:
-        case AmdGpu::NumberFormat::Sint:
             color.uint32[0] = c0 & 0x3ff;
             color.uint32[1] = (c0 >> 10) & 0x3ff;
             color.uint32[2] = (c0 >> 20) & 0x3ff;

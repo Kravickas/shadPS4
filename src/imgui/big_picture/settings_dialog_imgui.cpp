@@ -1,4 +1,4 @@
-//  SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
+//  SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 //  SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <map>
@@ -111,7 +111,7 @@ void SettingsWindow::SaveSettings(std::string profile) {
 
     /////////// Graphics Tab
     bool isFullscreen = fullscreenModeSetting != 0;
-    EmulatorSettings.SetFullScreen(isFullscreen);
+    EmulatorSettings.SetFullScreen(isFullscreen, isSpecific);
     EmulatorSettings.SetFullScreenMode(fullscreenModeOptions.at(fullscreenModeSetting), isSpecific);
     EmulatorSettings.SetPresentMode(presentModeOptions.at(presentModeSetting), isSpecific);
     EmulatorSettings.SetWindowHeight(windowHeightSetting, isSpecific);
@@ -132,7 +132,8 @@ void SettingsWindow::SaveSettings(std::string profile) {
     EmulatorSettings.SetNotificationPopupDisabled(notificationPopupDisabledSetting, isSpecific);
     EmulatorSettings.SetNotificationSide(notificationSideOptions.at(notificationSideSetting),
                                          isSpecific);
-    EmulatorSettings.SetNotificationDuration(static_cast<double>(notificationDurationSetting));
+    EmulatorSettings.SetNotificationDuration(static_cast<double>(notificationDurationSetting),
+                                             isSpecific);
 
     /////////// Log Tab
     EmulatorSettings.SetLogEnable(logEnableSetting, isSpecific);

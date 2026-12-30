@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <chrono>
 
 #include "common/logging/log.h"
@@ -629,24 +630,27 @@ int PS4_SYSV_ABI sceRtcGetTick(OrbisRtcDateTime* pTime, OrbisRtcTick* pTick) {
     if (isTimeValid != 0)
         return isTimeValid;
 
-    if (pTime->month > 2) {
-        pTime->month -= 3;
+    // The caller's structure must stay untouched.
+    int year = pTime->year;
+    int month = pTime->month;
+    if (month > 2) {
+        month -= 3;
     } else {
-        pTime->month += 9;
-        pTime->year -= 1;
+        month += 9;
+        year -= 1;
     }
 
-    int c = pTime->year / 100;
-    int ya = pTime->year - 100 * c;
+    int c = year / 100;
+    int ya = year - 100 * c;
 
     u64 days;
     u64 msec;
 
-    days = ((146097 * c) >> 2) + ((1461 * ya) >> 2) + (153 * pTime->month + 2) / 5 + pTime->day;
+    days = ((146097 * c) >> 2) + ((1461 * ya) >> 2) + (153 * month + 2) / 5 + pTime->day;
     days -= 307;
     days *= 86400000000;
 
-    msec = pTime->hour * 3600000000 + pTime->minute * 60000000 + pTime->second * 1000000 +
+    msec = pTime->hour * 3600000000 + pTime->minute * 60000000ULL + pTime->second * 1000000 +
            pTime->microsecond;
 
     pTick->tick = days + msec;
@@ -1090,54 +1094,32 @@ int PS4_SYSV_ABI sceRtcTickAddMinutes(OrbisRtcTick* pTick1, OrbisRtcTick* pTick2
     return ORBIS_OK;
 }
 
+static void ClampDayToMonth(OrbisRtcDateTime& time) {
+    if (time.year == 0 || time.month == 0 || time.month > 12) {
+        return;
+    }
+    using namespace std::chrono;
+    const year_month_day_last last_day{year(time.year) / month(time.month) / last};
+    time.day = std::min<u16>(time.day, static_cast<u16>(unsigned(last_day.day())));
+}
+
 int PS4_SYSV_ABI sceRtcTickAddMonths(OrbisRtcTick* pTick1, OrbisRtcTick* pTick2, int32_t lAdd) {
     LOG_TRACE(Lib_Rtc, "called");
 
     if (pTick1 == nullptr || pTick2 == nullptr)
         return ORBIS_RTC_ERROR_INVALID_POINTER;
 
-    if (lAdd == 0) {
-        pTick1->tick = pTick2->tick;
-        return ORBIS_OK;
-    }
-
     OrbisRtcDateTime time;
-    s64 s;
-    s64 tempMonth;
+    sceRtcSetTick(&time, pTick2);
 
-    sceRtcSetTick(&time, pTick1);
+    const s32 months = static_cast<s32>(static_cast<u32>(lAdd) + time.year * 12 + time.month - 1);
+    time.year = static_cast<u16>(months / 12);
+    time.month = static_cast<u16>(months % 12 + 1);
+    ClampDayToMonth(time);
 
-    if (lAdd >= 0) {
-        s = 1;
-    } else {
-        s = -1;
-    }
-
-    time.year += (lAdd / 12);
-    tempMonth = time.month + (lAdd % 12) - 1;
-
-    if (tempMonth > 11 || tempMonth < 0) {
-        tempMonth -= s * 12;
-        time.year += s;
-    }
-
-    time.month = tempMonth + 1;
-
-    using namespace std::chrono;
-    year chronoYear = year(time.year);
-    month chronoMonth = month(time.month);
-    int lastDay =
-        static_cast<int>(unsigned(year_month_day_last{chronoYear / chronoMonth / last}.day()));
-
-    if (time.day > lastDay) {
-        time.day = lastDay;
-    }
-
-    int timeIsValid = sceRtcCheckValid(&time);
-    if (timeIsValid == ORBIS_OK) {
+    // A result outside of the supported range is not reported, the output is left unwritten.
+    if (sceRtcCheckValid(&time) == ORBIS_OK) {
         sceRtcGetTick(&time, pTick1);
-    } else {
-        return timeIsValid;
     }
 
     return ORBIS_OK;
@@ -1183,21 +1165,14 @@ int PS4_SYSV_ABI sceRtcTickAddYears(OrbisRtcTick* pTick1, OrbisRtcTick* pTick2, 
         return ORBIS_RTC_ERROR_INVALID_POINTER;
 
     OrbisRtcDateTime time;
+    sceRtcSetTick(&time, pTick2);
 
-    if (lAdd == 0) {
-        pTick1->tick = pTick2->tick;
-        return ORBIS_OK;
-    }
+    time.year = static_cast<u16>(time.year + static_cast<u32>(lAdd));
+    ClampDayToMonth(time);
 
-    sceRtcSetTick(&time, pTick1);
-
-    time.year += lAdd;
-
-    int timeIsValid = sceRtcCheckValid(&time);
-    if (timeIsValid == ORBIS_OK) {
+    // A result outside of the supported range is not reported, the output is left unwritten.
+    if (sceRtcCheckValid(&time) == ORBIS_OK) {
         sceRtcGetTick(&time, pTick1);
-    } else {
-        return timeIsValid;
     }
 
     return ORBIS_OK;

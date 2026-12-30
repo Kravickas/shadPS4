@@ -1,4 +1,4 @@
-//  SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+//  SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 //  SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <filesystem>
@@ -279,7 +279,7 @@ void RegView::Draw() {
             moved = true;
         }
 
-        const char* names[] = {"vs", "ps", "gs", "es", "hs", "ls"};
+        const char* names[] = {"ps", "vs", "gs", "es", "hs", "ls"};
 
         if (BeginMenuBar()) {
             if (BeginMenu("Windows")) {

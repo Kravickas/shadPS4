@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <png.h>
+#include "common/alignment.h"
 #include "common/logging/log.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libpng/pngenc.h"
@@ -13,6 +14,7 @@
 namespace Libraries::PngEnc {
 
 struct PngHandler {
+    void* self;
     png_structp png_ptr;
     png_infop info_ptr;
 };
@@ -68,24 +70,58 @@ void PngEncWarning(png_structp png_ptr, png_const_charp error_message) {
     LOG_ERROR(Lib_Png, "PNG warning {}", error_message);
 }
 
-s32 PS4_SYSV_ABI scePngEncCreate(const OrbisPngEncCreateParam* param, void* memoryAddress,
-                                 u32 memorySize, OrbisPngEncHandle* handle) {
-    if (param == nullptr || param->attribute != 0) {
-        LOG_ERROR(Lib_Png, "Invalid param");
+static bool IsHandleValid(OrbisPngEncHandle handle) {
+    // The library stores the handle in its own first field and clears it on delete.
+    if (handle == nullptr || !Common::IsAligned(reinterpret_cast<uintptr_t>(handle), 16)) {
+        return false;
+    }
+    return static_cast<PngHandler*>(handle)->self == handle;
+}
+
+static s32 ValidateCreateParam(const OrbisPngEncCreateParam* param) {
+    if (param == nullptr) {
+        LOG_ERROR(Lib_Png, "Invalid param address");
         return ORBIS_PNG_ENC_ERROR_INVALID_ADDR;
     }
+    if (param->this_size != sizeof(OrbisPngEncCreateParam)) {
+        LOG_ERROR(Lib_Png, "Invalid param size {}", param->this_size);
+        return ORBIS_PNG_ENC_ERROR_INVALID_SIZE;
+    }
+    if (param->attribute != 0 || param->max_image_width - 1 >= 1000000 ||
+        param->max_filter_number > 4) {
+        LOG_ERROR(Lib_Png,
+                  "Invalid param, attribute = {}, max_image_width = {}, max_filter_number = {}",
+                  param->attribute, param->max_image_width, param->max_filter_number);
+        return ORBIS_PNG_ENC_ERROR_INVALID_PARAM;
+    }
+    return ORBIS_OK;
+}
 
+static u32 GetWorkMemorySize(const OrbisPngEncCreateParam* param) {
+    return (param->max_filter_number + 2) *
+               Common::AlignDown(param->max_image_width * 4 + 0x1c, 0x20u) +
+           0x45c70;
+}
+
+s32 PS4_SYSV_ABI scePngEncCreate(const OrbisPngEncCreateParam* param, void* memoryAddress,
+                                 u32 memorySize, OrbisPngEncHandle* handle) {
+    if (const s32 result = ValidateCreateParam(param); result != ORBIS_OK) {
+        return result;
+    }
     if (memoryAddress == nullptr) {
         LOG_ERROR(Lib_Png, "Invalid memory address");
         return ORBIS_PNG_ENC_ERROR_INVALID_ADDR;
     }
-
-    if (param->max_image_width - 1 > 1000000) {
-        LOG_ERROR(Lib_Png, "Invalid Size, width = {}", param->max_image_width);
+    if (memorySize < GetWorkMemorySize(param)) {
+        LOG_ERROR(Lib_Png, "Work memory is too small, size = {}", memorySize);
         return ORBIS_PNG_ENC_ERROR_INVALID_SIZE;
     }
-
-    auto pngh = (PngHandler*)memoryAddress;
+    if (handle == nullptr) {
+        LOG_ERROR(Lib_Png, "Invalid handle address");
+        return ORBIS_PNG_ENC_ERROR_INVALID_ADDR;
+    }
+    auto pngh = reinterpret_cast<PngHandler*>(
+        Common::AlignUp(reinterpret_cast<uintptr_t>(memoryAddress), 16));
 
     pngh->png_ptr =
         png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, PngEncError, PngEncWarning);
@@ -96,17 +132,23 @@ s32 PS4_SYSV_ABI scePngEncCreate(const OrbisPngEncCreateParam* param, void* memo
     pngh->info_ptr = png_create_info_struct(pngh->png_ptr);
     if (pngh->info_ptr == nullptr) {
         png_destroy_write_struct(&pngh->png_ptr, nullptr);
-        return false;
+        return ORBIS_PNG_ENC_ERROR_FATAL;
     }
 
+    pngh->self = pngh;
     *handle = pngh;
 
     return ORBIS_OK;
 }
 
 s32 PS4_SYSV_ABI scePngEncDelete(OrbisPngEncHandle handle) {
-    auto pngh = (PngHandler*)handle;
+    if (!IsHandleValid(handle)) {
+        LOG_ERROR(Lib_Png, "Invalid handle");
+        return ORBIS_PNG_ENC_ERROR_INVALID_HANDLE;
+    }
+    auto pngh = static_cast<PngHandler*>(handle);
     png_destroy_write_struct(&pngh->png_ptr, &pngh->info_ptr);
+    pngh->self = nullptr;
     return ORBIS_OK;
 }
 
@@ -115,7 +157,7 @@ s32 PS4_SYSV_ABI scePngEncEncode(OrbisPngEncHandle handle, const OrbisPngEncEnco
     LOG_TRACE(Lib_Png, "called png addr = {}, image addr = {}, image size = {}",
               (void*)param->png_mem_addr, (void*)param->image_mem_addr, param->image_mem_size);
 
-    if (handle == nullptr) {
+    if (!IsHandleValid(handle)) {
         LOG_ERROR(Lib_Png, "Invalid handle");
         return ORBIS_PNG_ENC_ERROR_INVALID_HANDLE;
     }
@@ -238,23 +280,10 @@ s32 PS4_SYSV_ABI scePngEncEncode(OrbisPngEncHandle handle, const OrbisPngEncEnco
 }
 
 s32 PS4_SYSV_ABI scePngEncQueryMemorySize(const OrbisPngEncCreateParam* param) {
-    if (param == nullptr) {
-        LOG_ERROR(Lib_Png, "Invalid Address");
-        return ORBIS_PNG_ENC_ERROR_INVALID_ADDR;
+    if (const s32 result = ValidateCreateParam(param); result != ORBIS_OK) {
+        return result;
     }
-
-    if (param->attribute != 0 || param->max_filter_number > 5) {
-        LOG_ERROR(Lib_Png, "Invalid Param, attribute = {}, max_filter_number = {}",
-                  param->attribute, param->max_filter_number);
-        return ORBIS_PNG_ENC_ERROR_INVALID_PARAM;
-    }
-
-    if (param->max_image_width - 1 > 1000000) {
-        LOG_ERROR(Lib_Png, "Invalid Size, width = {}", param->max_image_width);
-        return ORBIS_PNG_ENC_ERROR_INVALID_SIZE;
-    }
-
-    return sizeof(PngHandler);
+    return static_cast<s32>(GetWorkMemorySize(param));
 }
 
 void RegisterLib(HleModuleDefinition& module) {

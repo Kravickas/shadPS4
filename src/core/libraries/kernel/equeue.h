@@ -26,7 +26,7 @@ struct OrbisKernelStat;
 
 struct OrbisKernelBintime {
     s64 sec;
-    s64 frac;
+    u64 frac;
 };
 
 using OrbisKernelUseconds = u32;

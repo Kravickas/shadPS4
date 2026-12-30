@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -16,7 +16,7 @@ namespace Libraries::AudioIn {
 
 class PortInBackend;
 
-constexpr s32 ORBIS_AUDIO_IN_NUM_PORTS = 7;
+constexpr s32 ORBIS_AUDIO_IN_NUM_PORTS = 8;
 
 enum class OrbisAudioInParamFormat : u32 { S16Mono = 0, S16Stereo = 2 };
 

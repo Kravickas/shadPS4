@@ -189,7 +189,7 @@ static constexpr HleSysModule HLE_LIBRARIES[] = {
     {"libSceCompanionUtil.sprx", Libraries::CompanionUtil::RegisterLib},
     {"libSceVoice.sprx", Libraries::Voice::RegisterLib},
     {"libSceVrTracker.sprx", Libraries::VrTracker::RegisterLib},
-    {"libSceVrTrackerDialog.sprx", Libraries::VrServiceDialog::RegisterLib},
+    {"libSceVrServiceDialog.sprx", Libraries::VrServiceDialog::RegisterLib},
     {"libSceContentExport.sprx", Libraries::ContentExport::RegisterLib},
     {"libSceVideoRecording.sprx", Libraries::VideoRecording::RegisterLib},
     {"libSceInvitationDialog.sprx", Libraries::InvitationDialog::RegisterLib},

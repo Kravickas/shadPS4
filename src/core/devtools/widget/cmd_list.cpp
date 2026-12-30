@@ -1,4 +1,4 @@
-//  SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+//  SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 //  SPDX-License-Identifier: GPL-2.0-or-later
 
 // Credits to https://github.com/psucien/tlg-emu-tools/
@@ -175,7 +175,7 @@ void ParseAaConfig(u32 value, bool begin_table) {
         TableSetColumnIndex(0);
         Text("MAX_SAMPLE_DIST");
         TableSetColumnIndex(1);
-        Text("%X", reg.max_sample_dst);
+        Text("%X", reg.max_sample_dist);
 
         TableNextRow();
         TableSetColumnIndex(0);
@@ -210,7 +210,7 @@ void ParseViewportControl(u32 value, bool begin_table) {
         TableSetColumnIndex(0);
         Text("VPORT_X_OFFSET_ENA");
         TableSetColumnIndex(1);
-        Text("%X", reg.yoffset_enable);
+        Text("%X", reg.xoffset_enable);
 
         TableNextRow();
         TableSetColumnIndex(0);
@@ -557,7 +557,7 @@ void ParseDepthRenderControl(u32 value, bool begin_table) {
         TableSetColumnIndex(0);
         Text("DEPTH_COPY");
         TableSetColumnIndex(1);
-        Text("%X", reg.depth_clear_enable);
+        Text("%X", reg.depth_copy);
 
         TableNextRow();
         TableSetColumnIndex(0);
@@ -683,8 +683,7 @@ void ParseDepthControl(u32 value, bool begin_table) {
 void ParseEqaa(u32 value, bool begin_table) {
     auto const reg = reinterpret_cast<AmdGpu::Eqaa const&>(value);
 
-    if (!begin_table ||
-        BeginTable("DB_DEPTH_CONTROL", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
+    if (!begin_table || BeginTable("DB_EQAA", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
         TableNextRow();
         TableSetColumnIndex(0);
         Text("MAX_ANCHOR_SAMPLES");
@@ -767,7 +766,7 @@ void ParseZInfo(u32 value, bool begin_table) {
     auto const reg = reinterpret_cast<AmdGpu::DepthBuffer::ZInfo const&>(value);
 
     if (!begin_table ||
-        BeginTable("DB_DEPTH_CONTROL", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
+        BeginTable("DB_Z_INFO", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
         TableNextRow();
         TableSetColumnIndex(0);
         Text("FORMAT");
@@ -911,28 +910,28 @@ void CmdListViewer::OnSetContextReg(AmdGpu::PM4Type3Header const* header, u32 co
         switch (absOffset) {
         case mmPA_SU_SC_MODE_CNTL: {
             if (IsItemHovered() && BeginTooltip()) {
-                ParsePolygonControl(body[1]);
+                ParsePolygonControl(body[i + 1]);
                 EndTooltip();
             }
             break;
         }
         case mmPA_SC_AA_CONFIG: {
             if (IsItemHovered() && BeginTooltip()) {
-                ParseAaConfig(body[1]);
+                ParseAaConfig(body[i + 1]);
                 EndTooltip();
             }
             break;
         }
         case mmPA_CL_VTE_CNTL: {
             if (IsItemHovered() && BeginTooltip()) {
-                ParseViewportControl(body[1]);
+                ParseViewportControl(body[i + 1]);
                 EndTooltip();
             }
             break;
         }
         case mmCB_COLOR_CONTROL:
             if (IsItemHovered() && BeginTooltip()) {
-                ParseColorControl(body[1]);
+                ParseColorControl(body[i + 1]);
                 EndTooltip();
             }
             break;
@@ -1001,34 +1000,34 @@ void CmdListViewer::OnSetContextReg(AmdGpu::PM4Type3Header const* header, u32 co
         }
         case mmDB_RENDER_CONTROL: {
             if (IsItemHovered() && BeginTooltip()) {
-                ParseDepthRenderControl(body[1]);
+                ParseDepthRenderControl(body[i + 1]);
                 EndTooltip();
             }
             break;
         }
         case mmDB_DEPTH_CONTROL: {
             if (IsItemHovered() && BeginTooltip()) {
-                ParseDepthControl(body[1]);
+                ParseDepthControl(body[i + 1]);
                 EndTooltip();
             }
             break;
         }
         case mmDB_EQAA: {
             if (IsItemHovered() && BeginTooltip()) {
-                ParseEqaa(body[1]);
+                ParseEqaa(body[i + 1]);
                 EndTooltip();
             }
             break;
         }
         case mmDB_Z_INFO: {
             if (IsItemHovered() && BeginTooltip()) {
-                ParseZInfo(body[1]);
+                ParseZInfo(body[i + 1]);
                 EndTooltip();
             }
             break;
         }
         case mmDB_HTILE_DATA_BASE: {
-            auto const& reg = reinterpret_cast<u32 const&>(body[1]);
+            auto const& reg = reinterpret_cast<u32 const&>(body[i + 1]);
             Text("addr: %08x", reg * 256u);
             break;
         }

@@ -580,9 +580,9 @@ constexpr s32 HW_BYTEORDER = 4;
 constexpr s32 HW_PHYSMEM = 5;
 constexpr s32 HW_USERMEM = 6;
 constexpr s32 HW_PAGESIZE = 7;
-constexpr s32 HW_FLOATINGPT = 9;
-constexpr s32 HW_MACHINE_ARCH = 10;
-constexpr s32 HW_REALMEM = 11;
+constexpr s32 HW_FLOATINGPT = 10;
+constexpr s32 HW_MACHINE_ARCH = 11;
+constexpr s32 HW_REALMEM = 12;
 
 // CTL_MACHDEP identifiers
 constexpr s32 CPU_TSC_FREQ = 1;
@@ -1012,7 +1012,7 @@ static std::string_view LookupSystemMessage(s32 msg_id, s32 lang) {
         case 24:
             return "%1 lekapcsolódva. Töltsd az akkumulátort.";
         case 25:
-            return "H συσκευή %1 αποσυνδέθηκε. Φορτίστε την μπαταρία.";
+            return "Η συσκευή %1 αποσυνδέθηκε. Φορτίστε την μπαταρία.";
         case 26:
             return "%1 deconectat. Încarcă bateria.";
         case 27:

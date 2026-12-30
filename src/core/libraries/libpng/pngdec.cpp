@@ -1,7 +1,8 @@
-// SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <png.h>
+#include "common/alignment.h"
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "core/libraries/libpng/pngdec.h"
@@ -11,6 +12,7 @@
 namespace Libraries::PngDec {
 
 struct PngHandler {
+    void* self;
     png_structp png_ptr;
     png_infop info_ptr;
 };
@@ -45,21 +47,54 @@ void PngDecWarning(png_structp png_ptr, png_const_charp error_message) {
     LOG_ERROR(Lib_Png, "PNG warning {}", error_message);
 }
 
-s32 PS4_SYSV_ABI scePngDecCreate(const OrbisPngDecCreateParam* param, void* memoryAddress,
-                                 u32 memorySize, OrbisPngDecHandle* handle) {
-    if (param == nullptr || param->attribute > 1) {
-        LOG_ERROR(Lib_Png, "Invalid param!");
-        return ORBIS_PNG_DEC_ERROR_INVALID_PARAM;
+static bool IsHandleValid(OrbisPngDecHandle handle) {
+    // The library stores the handle in its own first field and clears it on delete.
+    if (handle == nullptr || !Common::IsAligned(reinterpret_cast<uintptr_t>(handle), 16)) {
+        return false;
     }
-    if (memoryAddress == nullptr) {
-        LOG_ERROR(Lib_Png, "Invalid memory address!");
+    return static_cast<PngHandler*>(handle)->self == handle;
+}
+
+static s32 ValidateCreateParam(const OrbisPngDecCreateParam* param) {
+    if (param == nullptr) {
+        LOG_ERROR(Lib_Png, "Invalid param address");
         return ORBIS_PNG_DEC_ERROR_INVALID_ADDR;
     }
-    if (param->max_image_width - 1 > 1000000) {
-        LOG_ERROR(Lib_Png, "Invalid size! width = {}", param->max_image_width);
+    if (param->this_size != sizeof(OrbisPngDecCreateParam)) {
+        LOG_ERROR(Lib_Png, "Invalid param size {}", param->this_size);
         return ORBIS_PNG_DEC_ERROR_INVALID_SIZE;
     }
-    auto pngh = (PngHandler*)memoryAddress;
+    if (param->attribute > 1 || param->max_image_width - 1 >= 1000000) {
+        LOG_ERROR(Lib_Png, "Invalid param, attribute = {}, max_image_width = {}", param->attribute,
+                  param->max_image_width);
+        return ORBIS_PNG_DEC_ERROR_INVALID_PARAM;
+    }
+    return ORBIS_OK;
+}
+
+static u32 GetWorkMemorySize(const OrbisPngDecCreateParam* param) {
+    return (8u << param->attribute) * Common::AlignDown(param->max_image_width + 0x47, 8u) + 0xd090;
+}
+
+s32 PS4_SYSV_ABI scePngDecCreate(const OrbisPngDecCreateParam* param, void* memoryAddress,
+                                 u32 memorySize, OrbisPngDecHandle* handle) {
+    if (const s32 result = ValidateCreateParam(param); result != ORBIS_OK) {
+        return result;
+    }
+    if (memoryAddress == nullptr) {
+        LOG_ERROR(Lib_Png, "Invalid memory address");
+        return ORBIS_PNG_DEC_ERROR_INVALID_ADDR;
+    }
+    if (memorySize < GetWorkMemorySize(param)) {
+        LOG_ERROR(Lib_Png, "Work memory is too small, size = {}", memorySize);
+        return ORBIS_PNG_DEC_ERROR_INVALID_SIZE;
+    }
+    if (handle == nullptr) {
+        LOG_ERROR(Lib_Png, "Invalid handle address");
+        return ORBIS_PNG_DEC_ERROR_INVALID_ADDR;
+    }
+    auto pngh = reinterpret_cast<PngHandler*>(
+        Common::AlignUp(reinterpret_cast<uintptr_t>(memoryAddress), 16));
 
     pngh->png_ptr =
         png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, PngDecError, PngDecWarning);
@@ -70,16 +105,17 @@ s32 PS4_SYSV_ABI scePngDecCreate(const OrbisPngDecCreateParam* param, void* memo
     pngh->info_ptr = png_create_info_struct(pngh->png_ptr);
     if (pngh->info_ptr == nullptr) {
         png_destroy_read_struct(&pngh->png_ptr, nullptr, nullptr);
-        return false;
+        return ORBIS_PNG_DEC_ERROR_FATAL;
     }
 
+    pngh->self = pngh;
     *handle = pngh;
     return ORBIS_OK;
 }
 
 s32 PS4_SYSV_ABI scePngDecDecode(OrbisPngDecHandle handle, const OrbisPngDecDecodeParam* param,
                                  OrbisPngDecImageInfo* imageInfo) {
-    if (handle == nullptr) {
+    if (!IsHandleValid(handle)) {
         LOG_ERROR(Lib_Png, "invalid handle!");
         return ORBIS_PNG_DEC_ERROR_INVALID_HANDLE;
     }
@@ -177,13 +213,18 @@ s32 PS4_SYSV_ABI scePngDecDecode(OrbisPngDecHandle handle, const OrbisPngDecDeco
 }
 
 s32 PS4_SYSV_ABI scePngDecDecodeWithInputControl() {
-    LOG_ERROR(Lib_Png, "(STUBBED)called");
+    LOG_ERROR(Lib_Png, "(STUBBED) called");
     return ORBIS_OK;
 }
 
 s32 PS4_SYSV_ABI scePngDecDelete(OrbisPngDecHandle handle) {
-    auto pngh = *(PngHandler**)handle;
+    if (!IsHandleValid(handle)) {
+        LOG_ERROR(Lib_Png, "Invalid handle");
+        return ORBIS_PNG_DEC_ERROR_INVALID_HANDLE;
+    }
+    auto pngh = static_cast<PngHandler*>(handle);
     png_destroy_read_struct(&pngh->png_ptr, &pngh->info_ptr, nullptr);
+    pngh->self = nullptr;
     return ORBIS_OK;
 }
 
@@ -246,19 +287,10 @@ s32 PS4_SYSV_ABI scePngDecParseHeader(const OrbisPngDecParseParam* param,
 }
 
 s32 PS4_SYSV_ABI scePngDecQueryMemorySize(const OrbisPngDecCreateParam* param) {
-    if (param == nullptr) {
-        LOG_ERROR(Lib_Png, "Invalid param!");
-        return ORBIS_PNG_DEC_ERROR_INVALID_PARAM;
+    if (const s32 result = ValidateCreateParam(param); result != ORBIS_OK) {
+        return result;
     }
-    if (param->attribute > 1) {
-        LOG_ERROR(Lib_Png, "Invalid attribute! attribute = {}", param->attribute);
-        return ORBIS_PNG_DEC_ERROR_INVALID_ADDR;
-    }
-    if (param->max_image_width - 1 > 1000000) {
-        LOG_ERROR(Lib_Png, "Invalid size! width = {}", param->max_image_width);
-        return ORBIS_PNG_DEC_ERROR_INVALID_SIZE;
-    }
-    return sizeof(PngHandler);
+    return static_cast<s32>(GetWorkMemorySize(param));
 }
 
 void RegisterLib(HleModuleDefinition& module) {

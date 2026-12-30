@@ -76,8 +76,11 @@ s32 PS4_SYSV_ABI sceVideoOutDeleteFlipEvent(Kernel::OrbisKernelEqueue eq, s32 ha
     if (equeue == nullptr) {
         return ORBIS_VIDEO_OUT_ERROR_INVALID_EVENT_QUEUE;
     }
-    equeue->RemoveEvent(handle, Kernel::OrbisKernelEvent::Filter::VideoOut);
-    port->flip_events.erase(find(port->flip_events.begin(), port->flip_events.end(), eq));
+    std::erase(port->flip_events, eq);
+    if (!equeue->RemoveEvent(static_cast<u64>(OrbisVideoOutInternalEventId::Flip),
+                             Kernel::OrbisKernelEvent::Filter::VideoOut)) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_EVENT;
+    }
     return ORBIS_OK;
 }
 
@@ -118,8 +121,11 @@ s32 PS4_SYSV_ABI sceVideoOutDeleteVblankEvent(Kernel::OrbisKernelEqueue eq, s32 
     if (equeue == nullptr) {
         return ORBIS_VIDEO_OUT_ERROR_INVALID_EVENT_QUEUE;
     }
-    equeue->RemoveEvent(handle, Kernel::OrbisKernelEvent::Filter::VideoOut);
-    port->vblank_events.erase(find(port->vblank_events.begin(), port->vblank_events.end(), eq));
+    std::erase(port->vblank_events, eq);
+    if (!equeue->RemoveEvent(static_cast<u64>(OrbisVideoOutInternalEventId::Vblank),
+                             Kernel::OrbisKernelEvent::Filter::VideoOut)) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_EVENT;
+    }
     return ORBIS_OK;
 }
 
@@ -222,7 +228,8 @@ s32 PS4_SYSV_ABI sceVideoOutGetEventData(const Kernel::OrbisKernelEvent* ev, s64
     }
 
     auto event_data = ev->data >> 0x10;
-    if (ev->ident != static_cast<s32>(OrbisVideoOutInternalEventId::Flip) || ev->data >= 0) {
+    if (ev->ident != static_cast<s32>(OrbisVideoOutInternalEventId::Flip) ||
+        static_cast<s64>(ev->data) >= 0) {
         *data = event_data;
     } else {
         *data = event_data | 0xffff000000000000;
@@ -351,7 +358,7 @@ s32 sceVideoOutSubmitEopFlip(s32 handle, u32 buf_id, u32 mode, s64 flip_arg, voi
 
     Platform::IrqC::Instance()->RegisterOnce(
         Platform::InterruptId::GfxFlip, [=](Platform::InterruptId irq) {
-            ASSERT_MSG(irq == Platform::InterruptId::GfxFlip, "An unexpected IRQ occured");
+            ASSERT_MSG(irq == Platform::InterruptId::GfxFlip, "An unexpected IRQ occurred");
             ASSERT_MSG(port->buffer_labels[buf_id] == 1, "Out of order flip IRQ");
             const auto result = driver->SubmitFlip(port, buf_id, flip_arg, true);
             ASSERT_MSG(result, "EOP flip submission failed");

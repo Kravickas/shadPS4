@@ -698,7 +698,7 @@ s32 PS4_SYSV_ABI sceKernelAddHRTimerEvent(OrbisKernelEqueue eq, int id, OrbisKer
     event.event.flags = OrbisKernelEvent::Flags::Add | OrbisKernelEvent::Flags::OneShot;
     event.event.fflags = 0;
     // Data is stored as the address of a OrbisKernelBintime struct.
-    OrbisKernelBintime time{ts->tv_sec, ts->tv_nsec * 0x44b82fa09};
+    OrbisKernelBintime time{ts->tv_sec, static_cast<u64>(ts->tv_nsec) * 0x44b82fa09};
     event.event.data = reinterpret_cast<u64>(&time);
     event.event.udata = udata;
 
@@ -706,7 +706,7 @@ s32 PS4_SYSV_ABI sceKernelAddHRTimerEvent(OrbisKernelEqueue eq, int id, OrbisKer
     // slowness of the notification mechanism. For instance, a 100us timer will lose its precision
     // as the trigger time drifts by +50-700%, depending on the host PC and workload. To address
     // this issue, we use a spinlock for small waits (which can be adjusted using
-    // `HrTimerSpinlockThresholdUs`) and fall back to boost asio timers if the time to tick is
+    // `HrTimerSpinlockThresholdNs`) and fall back to boost asio timers if the time to tick is
     // large. Even for large delays, we truncate a small portion to complete the wait
     // using the spinlock, prioritizing precision.
     if (total_ns < HrTimerSpinlockThresholdNs) {
